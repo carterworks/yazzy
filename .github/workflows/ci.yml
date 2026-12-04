@@ -12,6 +12,10 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}
       cancel-in-progress: true
+    # Name the runner's Chrome so its browser-backed contract tests fail loudly
+    # if it goes missing, instead of skipping as they do without a browser.
+    env:
+      CONTRACT_CHROMIUM: /usr/bin/google-chrome
     steps:
       - uses: actions/checkout@v4
       - name: Read the Bun version the Dockerfile pins

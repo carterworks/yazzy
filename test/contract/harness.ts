@@ -197,7 +197,7 @@ export class ContractApp {
 
 	/** Whether `render()` can run: needs Chromium on PATH or CONTRACT_CHROMIUM. */
 	get hasBrowser(): boolean {
-		return BROWSER !== undefined;
+		return BROWSER != null;
 	}
 
 	/**
