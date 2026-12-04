@@ -1,7 +1,17 @@
+import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { Cause, type Effect, Exit, Layer, ManagedRuntime } from "effect";
+import { ArticleStore } from "../db/ArticleStore";
+import { Database } from "../db/Database";
 import { AppConfig } from "./AppConfig";
 
-export const AppLayer = Layer.mergeAll(AppConfig.layer);
+// Astro's Node adapter is the entrypoint until it is retired, so the platform
+// layer lives here for now; it moves to main.node.ts and main.bun.ts then.
+const Platform = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
+
+export const AppLayer = ArticleStore.layer.pipe(
+	Layer.provideMerge(Database),
+	Layer.provideMerge(Layer.mergeAll(AppConfig.layer, Platform)),
+);
 
 /** The one runtime the server runs its effects in, built on first use. */
 export const runtime = ManagedRuntime.make(AppLayer);

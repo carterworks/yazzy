@@ -15,13 +15,14 @@
 	},
 	"dependencies": {
 		"@astrojs/node": "^10.0.1",
+		"@effect/platform-node": "4.2.0",
+		"@effect/sql-libsql": "4.2.0",
 		"@openrouter/sdk": "^0.9.11",
 		"@resvg/resvg-js": "^2.6.2",
 		"@tailwindcss/vite": "^4.2.1",
 		"astro": "^6.0.4",
 		"defuddle": "0.19.2",
 		"dompurify": "^3.3.2",
-		"drizzle-orm": "^0.45.1",
 		"effect": "4.2.0",
 		"ipaddr.js": "^2.5.0",
 		"linkedom": "^0.18.12",
@@ -38,6 +39,7 @@
 		"@types/sanitize-html": "^2.16.2",
 		"@types/turndown": "^5.0.6",
 		"drizzle-kit": "^0.31.9",
+		"drizzle-orm": "^0.45.1",
 		"lefthook": "^2.1.2",
 		"oxfmt": "0.80.0",
 		"oxlint": "1.95.0"

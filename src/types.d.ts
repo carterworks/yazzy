@@ -22,13 +22,7 @@ declare module "bun" {
 		NODE_ENV?: string;
 	}
 
-	// Augment Bun namespace to include sqlite and test globals
-	namespace sqlite {
-		export type Database = import("bun:sqlite").Database;
-		export const Database: typeof import("bun:sqlite").Database;
-		export type Statement = import("bun:sqlite").Statement;
-	}
-
+	// Augment Bun namespace to include test globals
 	namespace test {
 		export const describe: typeof import("bun:test").describe;
 		export const it: typeof import("bun:test").it;
