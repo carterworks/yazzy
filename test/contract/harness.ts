@@ -272,19 +272,24 @@ export class ContractApp {
 					`The app exited with code ${exitCode} before serving\n${this.output}`,
 				);
 			}
+			let response: Response;
 			try {
-				const response = await fetch(`${baseUrl}/`, {
+				response = await fetch(`${baseUrl}/`, {
 					redirect: "manual",
 					signal: AbortSignal.timeout(2000),
 				});
-				// The server can accept connections a moment before the app is
-				// ready, answering 503 meanwhile.
-				if (response.status !== 503) {
-					this.baseUrl = baseUrl;
-					return;
-				}
-			} catch {}
-			await Bun.sleep(50);
+			} catch {
+				await Bun.sleep(50);
+				continue;
+			}
+			// Once the port accepts, the app must answer for real.
+			if (response.status === 503) {
+				throw new Error(
+					`${baseUrl} answered 503 while starting\n${this.output}`,
+				);
+			}
+			this.baseUrl = baseUrl;
+			return;
 		}
 		throw new Error(
 			`Timed out waiting for ${baseUrl} to serve\n${this.output}`,
