@@ -36,13 +36,28 @@ Bun's version is pinned once, as `BUN_VERSION` in the `Dockerfile`, and the dev 
 
 All commands are run from the root of the project, from a terminal:
 
-| Command         | Action                                           |
-| :-------------- | :----------------------------------------------- |
-| `bun install`   | Installs dependencies                            |
-| `bun run dev`   | Builds the css and starts a reloading dev server |
-| `bun run css`   | Builds just the css                              |
-| `bun run build` | Builds a production-ready archive into ./dist    |
-| `bun run check` | Format and lint the project                      |
+| Command                           | Action                                                 |
+| :-------------------------------- | :----------------------------------------------------- |
+| `bun install`                     | Installs dependencies                                  |
+| `bun run dev`                     | Builds the css and starts a reloading dev server       |
+| `bun run css`                     | Builds just the css                                    |
+| `bun run build`                   | Builds a production-ready archive into ./dist          |
+| `bun run check`                   | Format and lint the project                            |
+| `bun run test`                    | Runs the unit tests                                    |
+| `bun run test:contract`           | Runs the contract tests against a production build     |
+| `bun run test:contract:container` | Runs the contract tests against the `Dockerfile` image |
+
+## Contract tests
+
+`test/contract/` pins what users see: routes, status codes, headers, rendered articles, downloads, error pages, the database dump and the logged wide events. The tests talk to yazzy only over HTTP, its stdout and its SQLite file. A local fixture server stands in for the clipped sites and the AI endpoint. Run them inside `nix develop`. `CONTRACT_TARGET` picks what they run against:
+
+| `CONTRACT_TARGET`   | Runs                                                                                                                                                                                                                                   |
+| :------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `process` (default) | `bun run build`, then the server as a `bun` process. `CONTRACT_SKIP_BUILD=1` reuses `dist/`                                                                                                                                            |
+| `container`         | `podman build` of the `Dockerfile`, then the image on the host network. `CONTRACT_IMAGE=<ref>` runs an existing image instead                                                                                                          |
+| `url`               | A server you started at `CONTRACT_BASE_URL` with the env from `appEnv()` in `test/contract/harness.ts` and `CONTRACT_FIXTURE_PORT`. Set `CONTRACT_LOG_FILE` (its stdout) and `CONTRACT_DB_PATH` to include the log and database checks |
+
+`/api/og` downloads its fonts from a CDN, so those checks need internet; `CONTRACT_OFFLINE=1` skips them.
 
 ## Logging
 
