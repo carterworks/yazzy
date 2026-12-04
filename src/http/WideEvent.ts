@@ -57,7 +57,10 @@ function finishWithBody(
 			event.finish(status, body.contentLength);
 			return response;
 		case "Raw":
-			event.finish(status, body.contentLength ?? 0);
+			event.finish(
+				status,
+				body.contentLength ?? Number(response.headers["content-length"] ?? 0),
+			);
 			return response;
 		default:
 			event.finish(status, 0);

@@ -40,13 +40,34 @@ All commands are run from the root of the project, from a terminal:
 | :-------------------------------- | :--------------------------------------------------------- |
 | `bun install`                     | Installs dependencies                                      |
 | `bun run dev`                     | Builds the css and starts a reloading dev server           |
-| `bun run css`                     | Builds just the css                                        |
-| `bun run build`                   | Builds a production-ready archive into ./dist              |
-| `bun run check`                   | Format and lint the project                                |
+| `bun run build:css`               | Builds just the css, into `public/styles.min.css`          |
+| `bun run build`                   | Builds the css and the Bun and Node servers into `dist/`   |
+| `bun run start`                   | Runs the built server on Bun                               |
+| `bun run start:node`              | Runs the built server on Node                              |
+| `bun run check`                   | Type-checks, lints and formats the project                 |
 | `bun run test`                    | Runs the unit tests                                        |
 | `bun run test:contract`           | Runs the contract tests against a production build         |
 | `bun run test:contract:container` | Runs the contract tests against the `Dockerfile` image     |
 | `bun run test:contract:node`      | Runs the contract tests against a production build on Node |
+
+## Self-hosting
+
+yazzy is one server process with a SQLite file. Build it once, then run it on Bun or Node 24 from the repo root (it reads `public/`, `src/db/migrations` and `src/assets/fonts` from there):
+
+```sh
+bun install && bun run build
+DB_PATH=./articles.sqlite3 PORT=4321 bun dist/main.bun.js
+# or: DB_PATH=./articles.sqlite3 PORT=4321 node dist/main.node.js
+```
+
+Or run the image, keeping the database on a volume:
+
+```sh
+podman build -t yazzy .
+podman run -p 4321:4321 -v yazzy-data:/data -e DB_PATH=/data/articles.sqlite3 yazzy
+```
+
+`HOST` (default `0.0.0.0`) and `PORT` (default `4321`) pick where it listens. An existing database from an older release is upgraded in place on startup. Set `AI_API_KEY` to turn on summaries and `BASE_URL` if links should use a different public origin than the request's.
 
 ## Contract tests
 
@@ -61,12 +82,14 @@ All commands are run from the root of the project, from a terminal:
 
 ### Legacy database fixture
 
-`legacy.sqlite3` was written by the current release and is committed, so every
+`legacy.sqlite3` was written by the last Astro release and is committed, so every
 target that owns a database starts from a file the old schema left behind. The
 suite therefore proves that a self-hosted database upgrades in place. Regenerate
-it whenever the schema changes:
+it from the last release that migrated with drizzle (the Astro release before
+the Effect migration), checked out with `git worktree add`, because the
+fixture must be what that release left behind:
 
-1. `nix develop -c bun run build`
+1. In that checkout, `nix develop -c bun run build`
 2. Start the build with `DB_PATH=/tmp/legacy.sqlite3 HOST=127.0.0.1 PORT=<free port> NODE_ENV=production nix develop -c bun run dist/server/entry.mjs`, wait for `GET /api/article-count` to answer, then kill that saved PID. This runs the real drizzle migrations.
 3. Insert one `articles` row with `sqlite3`: url `https://legacy.yazzy.test/kept-article`, title `Legacy Kept Article`, author `Ada Legacy`, language `en`, direction `ltr`, `published` 1700000000000, tags `old|kept`, markdown/text/html content containing `This legacy sentence must survive the upgrade.`, summary `<p>Legacy stored summary.</p>`. Set `createdAt` to 4102444800000: the far-future value keeps the row inside the home page's ten most recent once the rest of the suite has clipped newer articles.
 4. `PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;`, confirm `SELECT count(*) FROM __drizzle_migrations` is 4, and copy the file to `test/contract/legacy.sqlite3` (never commit a `-wal` or `-shm`).
@@ -81,12 +104,12 @@ Known bugs are pinned with `test.failing`, which asserts the correct behavior an
 
 yazzy writes one JSON line per request to stdout (a "wide event") with the route, status, duration, cache hit, clipping step timings, AI model and token usage, memory, and any error. Point any log collector at stdout; nothing is host-specific. Query strings are never logged.
 
-| Variable                 | Default                             | Effect                                            |
-| :----------------------- | :---------------------------------- | :------------------------------------------------ |
-| `LOG_LEVEL`              | `info`                              | `debug`, `info`, `warn`, or `error`               |
-| `LOG_FORMAT`             | `json` (`pretty` under `astro dev`) | `json` or `pretty`                                |
-| `LOG_MEMORY_INTERVAL_MS` | `60000`                             | How often to log a memory sample; `0` disables it |
-| `AI_ENDPOINT`            | OpenRouter                          | Base URL for an OpenRouter-compatible API         |
+| Variable                 | Default                               | Effect                                            |
+| :----------------------- | :------------------------------------ | :------------------------------------------------ |
+| `LOG_LEVEL`              | `info`                                | `debug`, `info`, `warn`, or `error`               |
+| `LOG_FORMAT`             | `json` (`pretty` under `bun run dev`) | `json` or `pretty`                                |
+| `LOG_MEMORY_INTERVAL_MS` | `60000`                               | How often to log a memory sample; `0` disables it |
+| `AI_ENDPOINT`            | OpenRouter                            | Base URL for an OpenRouter-compatible API         |
 
 Incoming `x-request-id` or W3C `traceparent` headers are reused as the request ID, and every response carries it back in `X-Request-Id`.
 

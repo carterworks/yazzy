@@ -33,27 +33,3 @@ declare module "bun" {
 		export const afterEach: typeof import("bun:test").afterEach;
 	}
 }
-
-declare module "astro:middleware" {
-	export function defineMiddleware(
-		fn: (
-			context: {
-				request: Request;
-				locals: App.Locals;
-				params: Record<string, string | undefined>;
-				url: URL;
-				routePattern: string;
-			},
-			next: () => Promise<Response>,
-		) => Promise<Response>,
-	): (
-		context: {
-			request: Request;
-			locals: App.Locals;
-			params: Record<string, string | undefined>;
-			url: URL;
-			routePattern: string;
-		},
-		next: () => Promise<Response>,
-	) => Promise<Response>;
-}

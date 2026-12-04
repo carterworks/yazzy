@@ -5,9 +5,10 @@
 	"scripts": {
 		"check": "tsc --noEmit && oxlint --fix && oxfmt",
 		"build:css": "tailwindcss -i src/static/styles.css -o public/styles.min.css --minify",
-		"dev": "bun run build:css && bun --bun astro dev",
-		"build": "bun run build:css && bun --bun astro build && mkdir -p dist/src/db/migrations/meta && cp -r src/db/migrations/ dist/src/db/migrations/",
-		"preview": "bun --bun astro preview",
+		"build": "bun run build:css && bun build src/main.bun.ts --target=bun --packages=external --outdir=dist && bun build src/main.node.ts --target=node --packages=external --outdir=dist",
+		"dev": "bun run build:css && NODE_ENV=development bun --watch src/main.bun.ts",
+		"start": "bun --smol dist/main.bun.js",
+		"start:node": "node dist/main.node.js",
 		"test": "bun test",
 		"test:contract": "bun test --preload ./test/contract/setup.ts ./test/contract",
 		"test:contract:container": "CONTRACT_TARGET=container bun run test:contract",
@@ -15,12 +16,10 @@
 		"measure": "bun scripts/measure.ts"
 	},
 	"dependencies": {
-		"@astrojs/node": "^10.0.1",
+		"@effect/platform-bun": "4.2.0",
 		"@effect/platform-node": "4.2.0",
 		"@effect/sql-libsql": "4.2.0",
 		"@resvg/resvg-wasm": "2.6.2",
-		"@tailwindcss/vite": "^4.2.1",
-		"astro": "^6.0.4",
 		"defuddle": "0.19.2",
 		"effect": "4.2.0",
 		"hono": "^4.13.23",
@@ -28,10 +27,7 @@
 		"linkedom": "^0.18.12",
 		"sanitize-html": "^2.18.2",
 		"satori": "^0.25.0",
-		"tailwindcss": "^4.2.1",
-		"turndown": "^7.2.2",
-		"typescript": "^5.9.3",
-		"zod": "^4.3.6"
+		"turndown": "^7.2.2"
 	},
 	"devDependencies": {
 		"@tailwindcss/cli": "^4.2.1",
@@ -42,7 +38,9 @@
 		"drizzle-orm": "^0.45.1",
 		"lefthook": "^2.1.2",
 		"oxfmt": "0.80.0",
-		"oxlint": "1.95.0"
+		"oxlint": "1.95.0",
+		"tailwindcss": "^4.2.1",
+		"typescript": "^5.9.3"
 	},
 	"patchedDependencies": {
 		"defuddle@0.19.2": "patches/defuddle@0.19.2.patch"
@@ -50,7 +48,6 @@
 	"trustedDependencies": [
 		"@parcel/watcher",
 		"esbuild",
-		"lefthook",
-		"sharp"
+		"lefthook"
 	]
 }

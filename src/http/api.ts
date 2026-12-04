@@ -36,16 +36,24 @@ const articleCount = HttpRouter.add(
 	}),
 );
 
+// Long enough for the server to open the copy and start sending it; an open
+// file keeps streaming after it is deleted. A file response, unlike a stream,
+// keeps its Content-Length on Bun.
+const SNAPSHOT_TTL = "1 minute";
+
 const dbDump = HttpRouter.add(
 	"GET",
 	"/api/db-dump",
 	Effect.gen(function* () {
 		const snapshot = yield* snapshotDatabase.pipe(dump.timed("snapshot"));
 		dump.set({ source: snapshot.source, bytes: snapshot.bytes });
+		yield* Effect.sleep(SNAPSHOT_TTL).pipe(
+			Effect.andThen(snapshot.remove),
+			Effect.forkDetach,
+		);
 		const filename = `yazzy-dump-${new Date().toISOString()}.sqlite3`;
-		return HttpServerResponse.stream(snapshot.stream, {
+		return yield* HttpServerResponse.file(snapshot.path, {
 			contentType: "application/vnd.sqlite3",
-			contentLength: snapshot.bytes,
 			headers: { "Content-Disposition": `attachment; filename=${filename}` },
 		});
 	}).pipe(

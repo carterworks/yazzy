@@ -1,9 +1,33 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import {
+	afterAll,
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	spyOn,
+	test,
+} from "bun:test";
+import { BunDns, BunHttpServer } from "@effect/platform-bun";
 import { ConfigProvider, Layer, Tracer } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import { version } from "../../package.json" with { type: "json" };
-import { AppLayer } from "../app/runtime";
-import { handle, HttpApp } from "./handler";
+import { AppLayer } from "../app/AppLayer";
+import { HttpApp } from "./HttpApp";
+
+const webHandler = <A>(extra: Layer.Layer<A> = Layer.empty as Layer.Layer<A>) =>
+	HttpRouter.toWebHandler(
+		HttpApp.pipe(
+			Layer.provideMerge(AppLayer),
+			Layer.provideMerge(
+				Layer.mergeAll(BunHttpServer.layerHttpServices, BunDns.layer),
+			),
+			Layer.provideMerge(extra),
+		),
+		{ disableLogger: true },
+	);
+
+const app = webHandler();
+afterAll(() => app.dispose());
 
 type Line = Record<string, unknown>;
 
@@ -24,7 +48,7 @@ afterEach(() => {
 const requestEvents = () => lines.filter((l) => l["event"] === "http.request");
 
 const get = (path: string, headers?: Record<string, string>) =>
-	handle(new Request(`http://localhost${path}`, { headers }));
+	app.handler(new Request(`http://localhost${path}`, { headers }));
 
 describe("the Effect router", () => {
 	test("answers with the common headers and writes one wide event", async () => {
@@ -81,15 +105,14 @@ describe("the Effect router", () => {
 		expect(typeof event?.["cache.lookup_ms"]).toBe("number");
 	});
 
-	test("writes the db-dump event once its streamed body has been read", async () => {
+	test("sends the db-dump with its length and records the snapshot", async () => {
 		const response = await get("/api/db-dump");
 		expect(response.status).toBe(200);
-		expect(requestEvents()).toHaveLength(0);
-
 		const body = new Uint8Array(await response.arrayBuffer());
 		expect(Number(response.headers.get("content-length"))).toBe(
 			body.byteLength,
 		);
+		expect(new TextDecoder().decode(body.slice(0, 15))).toBe("SQLite format 3");
 		const [event] = requestEvents();
 		expect(event).toMatchObject({
 			outcome: "ok",
@@ -99,17 +122,6 @@ describe("the Effect router", () => {
 			"dump.source": "memory",
 		});
 		expect(typeof event?.["dump.snapshot_ms"]).toBe("number");
-	});
-
-	test("records an abandoned body as aborted, once", async () => {
-		const response = await get("/api/db-dump");
-		const reader = response.body?.getReader();
-		await reader?.read();
-		await reader?.cancel();
-		await Bun.sleep(10);
-
-		expect(requestEvents()).toHaveLength(1);
-		expect(requestEvents()[0]).toMatchObject({ outcome: "aborted" });
 	});
 });
 
@@ -123,13 +135,7 @@ describe("request spans", () => {
 				return span;
 			},
 		});
-		const web = HttpRouter.toWebHandler(
-			HttpApp.pipe(
-				Layer.provideMerge(AppLayer),
-				Layer.provideMerge(Layer.succeed(Tracer.Tracer, tracer)),
-			),
-			{ disableLogger: true },
-		);
+		const web = webHandler(Layer.succeed(Tracer.Tracer, tracer));
 		try {
 			const traceId = "0123456789abcdef0123456789abcdef";
 			const response = await web.handler(
@@ -178,10 +184,7 @@ describe("OTLP export", () => {
 			}),
 			{ asPrimary: true },
 		);
-		const web = HttpRouter.toWebHandler(
-			HttpApp.pipe(Layer.provideMerge(AppLayer), Layer.provide(otel)),
-			{ disableLogger: true },
-		);
+		const web = webHandler(otel);
 		const traceId = "fedcba9876543210fedcba9876543210";
 		try {
 			const response = await web.handler(

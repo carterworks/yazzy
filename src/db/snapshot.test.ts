@@ -4,12 +4,13 @@ import {
 	existsSync,
 	mkdtempSync,
 	readdirSync,
+	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Stream } from "effect";
+import { Effect } from "effect";
 import { ArticleStore } from "./ArticleStore";
 import { snapshotDatabase } from "./snapshot";
 import { runWith, testDatabase } from "./testing";
@@ -25,11 +26,6 @@ const insert = ArticleStore.use((store) =>
 		htmlContent: null,
 	}),
 );
-
-const collect = (stream: Stream.Stream<Uint8Array, unknown>) =>
-	Stream.runCollect(stream).pipe(
-		Effect.map((chunks) => Buffer.concat([...chunks])),
-	);
 
 function titlesIn(bytes: Buffer) {
 	const dir = mkdtempSync(join(tmpdir(), "yazzy-snapshot-read-"));
@@ -53,15 +49,17 @@ describe("snapshotDatabase", () => {
 				yield* insert;
 				const snapshot = yield* snapshotDatabase;
 				expect(snapshot.source).toBe("memory");
-				const bytes = yield* collect(snapshot.stream);
+				const bytes = readFileSync(snapshot.path);
 				expect(bytes.length).toBe(snapshot.bytes);
+				yield* snapshot.remove;
+				expect(existsSync(snapshot.path)).toBe(false);
 				return bytes;
 			}),
 		);
 		expect(titlesIn(bytes)).toEqual([{ title: "Snapshotted" }]);
 	});
 
-	test("copies a file database next to it and removes the copy once read", async () => {
+	test("copies a file database next to it, and remove deletes the copy", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "yazzy-snapshot-"));
 		try {
 			const dbPath = join(dir, "articles.sqlite3");
@@ -74,7 +72,9 @@ describe("snapshotDatabase", () => {
 					expect(
 						readdirSync(dir).some((name) => name.startsWith(".yazzy-dump-")),
 					).toBe(true);
-					return yield* collect(snapshot.stream);
+					const bytes = readFileSync(snapshot.path);
+					yield* snapshot.remove;
+					return bytes;
 				}),
 			);
 			expect(titlesIn(bytes)).toEqual([{ title: "Snapshotted" }]);

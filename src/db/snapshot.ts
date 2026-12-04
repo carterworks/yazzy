@@ -1,12 +1,13 @@
-import { Effect, FileSystem, Path, Stream } from "effect";
+import { Effect, FileSystem, Path } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { AppConfig } from "../app/AppConfig";
 
 export interface Snapshot {
 	readonly source: "memory" | "file";
 	readonly bytes: number;
-	/** The snapshot's bytes; its file is deleted once they are read or cancelled. */
-	readonly stream: Stream.Stream<Uint8Array, unknown>;
+	/** Where the copy is. It stays until `remove` runs. */
+	readonly path: string;
+	readonly remove: Effect.Effect<void>;
 }
 
 /**
@@ -32,7 +33,8 @@ export const snapshotDatabase = Effect.gen(function* () {
 		const snapshot: Snapshot = {
 			source: inMemory ? "memory" : "file",
 			bytes: Number(info.size),
-			stream: fs.stream(file).pipe(Stream.ensuring(removeDir)),
+			path: file,
+			remove: removeDir,
 		};
 		return snapshot;
 	}).pipe(Effect.onError(() => removeDir));

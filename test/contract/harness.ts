@@ -352,8 +352,8 @@ async function startProcess(
 	const port = freePort();
 	const child: Subprocess<"ignore", "pipe", "pipe"> = Bun.spawn(
 		runtime === "bun"
-			? ["bun", "run", "dist/server/entry.mjs"]
-			: ["node", "dist/server/entry.mjs"],
+			? ["bun", "dist/main.bun.js"]
+			: ["node", "dist/main.node.js"],
 		{
 			cwd: ROOT,
 			stdin: "ignore",

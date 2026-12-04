@@ -1,6 +1,6 @@
 # build output
 dist/
-# generated types
+# left in older checkouts by Astro, which linting would otherwise scan
 .astro/
 
 # dependencies

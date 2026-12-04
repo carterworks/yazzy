@@ -28,7 +28,7 @@
 
 		// other
 		"esModuleInterop": true,
-		"types": ["astro/client", "bun-types", "bun-types/test-globals"]
+		"types": ["bun-types", "bun-types/test-globals"]
 	},
 	"include": ["src/**/*", "test/**/*", "scripts/**/*"]
 }

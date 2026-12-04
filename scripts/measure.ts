@@ -28,7 +28,7 @@ const { values } = parseArgs({
 		clips: { type: "string", default: "200" },
 		cached: { type: "string", default: "300" },
 		og: { type: "string", default: "30" },
-		cmd: { type: "string", default: "bun --smol run dist/server/entry.mjs" },
+		cmd: { type: "string", default: "bun --smol dist/main.bun.js" },
 	},
 });
 const clips = Number(values.clips);
