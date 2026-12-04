@@ -60,6 +60,11 @@ export class FixtureServer {
 		this.#server = Bun.serve({
 			port,
 			hostname: "127.0.0.1",
+			// Some fixtures never respond or never finish their body on purpose,
+			// so the server must outlast the app's clip timeout. Bun's default is
+			// 10 s, which would close the connection at the same instant a 10 s
+			// CLIP_TIMEOUT_MS fires; 0 disables the timeout.
+			idleTimeout: 0,
 			fetch: (request) => {
 				this.requests.push(request.clone());
 				const { pathname } = new URL(request.url);
