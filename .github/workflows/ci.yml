@@ -5,7 +5,9 @@ on:
 jobs:
   test:
     name: Check and test
-    runs-on: ubuntu-latest
+    # The Dockerfile's COPY --link needs Buildah 1.41 or newer, which this image
+    # ships; ubuntu-24.04's 1.33 fails the container step.
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
       - name: Read the Bun version the Dockerfile pins
