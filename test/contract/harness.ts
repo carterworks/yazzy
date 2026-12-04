@@ -134,6 +134,29 @@ export async function waitFor<T>(
 	throw new Error(`Timed out waiting for ${what}\n${context()}`);
 }
 
+/** The first HTTP answer from an app that is still starting, polling until its port accepts. */
+export async function firstAnswer(
+	url: string,
+	exited: Promise<number>,
+): Promise<Response> {
+	let exitCode: number | undefined;
+	void exited.then((code) => {
+		exitCode = code;
+	});
+	const deadline = Date.now() + 60_000;
+	while (Date.now() < deadline) {
+		if (exitCode !== undefined) {
+			throw new Error(`The app exited with code ${exitCode} before answering`);
+		}
+		try {
+			return await fetch(url, { signal: AbortSignal.timeout(10_000) });
+		} catch {
+			await Bun.sleep(2);
+		}
+	}
+	throw new Error(`Nothing answered at ${url}`);
+}
+
 export interface Exchange {
 	response: Response;
 	body: Uint8Array;
@@ -447,13 +470,7 @@ async function startContainer(app: ContractApp, workDir: string) {
 	seedLegacyDatabase(app);
 	const name = `yazzy-contract-${process.pid}`;
 	const port = freePort();
-	const env: Record<string, string> = appEnv(
-		app.fixtures.origin,
-		"/data/articles.sqlite3",
-		port,
-	);
-	// The image's own HOST is what self-hosters get, so the container keeps it.
-	delete env["HOST"];
+	const env = appEnv(app.fixtures.origin, "/data/articles.sqlite3", port);
 	const child = Bun.spawn(
 		[
 			"podman",
