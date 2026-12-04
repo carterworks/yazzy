@@ -30,5 +30,5 @@
 		"esModuleInterop": true,
 		"types": ["bun-types", "bun-types/test-globals"]
 	},
-	"include": ["src/**/*", "test/**/*", "scripts/**/*"]
+	"include": ["src/**/*", "test/**/*", "scripts/**/*", "alchemy.run.ts"]
 }

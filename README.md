@@ -69,6 +69,16 @@ podman run -p 4321:4321 -v yazzy-data:/data -e DB_PATH=/data/articles.sqlite3 ya
 
 `HOST` (default `0.0.0.0`) and `PORT` (default `4321`) pick where it listens. An existing database from an older release is upgraded in place on startup. Set `AI_API_KEY` to turn on summaries and `BASE_URL` if links should use a different public origin than the request's.
 
+Or let [Alchemy](https://alchemy.run) build and run that container. `alchemy.run.ts` keeps the database in `./data` on the host and its own state in `.alchemy/`:
+
+```sh
+bun install
+DOCKER_BIN=podman bunx alchemy deploy --stage selfhost --yes   # build and start, or update in place
+DOCKER_BIN=podman bunx alchemy destroy --stage selfhost --yes  # stop and remove; ./data stays
+```
+
+Leave out `DOCKER_BIN` to use Docker. `HOST`, `PORT`, `AI_API_KEY`, `AI_ENDPOINT`, `BASE_URL` and the `LOG_*`, `CLIP_*` and `OTEL_*` settings reach the container when they are set in the shell or in `.env`. `SELFHOST_PORT` publishes a different host port, `SELFHOST_DATA_DIR` moves the database directory, and `SELFHOST_HOST_NETWORK=true` puts the container on the host network instead of publishing a port.
+
 ## Contract tests
 
 `test/contract/` pins what users see: routes, status codes, headers, rendered articles, downloads, error pages, the database dump and the logged wide events. The tests talk to yazzy only over HTTP, its stdout and its SQLite file. A local fixture server stands in for the clipped sites and the AI endpoint. Run them inside `nix develop`. `CONTRACT_TARGET` picks what they run against:

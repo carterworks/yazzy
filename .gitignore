@@ -1,5 +1,7 @@
 # build output
 dist/
+# Alchemy's local state for the selfhost stage
+.alchemy/
 # left in older checkouts by Astro, which linting would otherwise scan
 .astro/
 
@@ -33,3 +35,6 @@ pnpm-debug.log*
 
 # direnv
 .direnv/
+
+# the selfhost stage's database
+/data/
