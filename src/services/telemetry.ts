@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { Effect } from "effect";
 import pkg from "../../package.json" with { type: "json" };
 
 type Scalar = string | number | boolean;
@@ -11,6 +12,10 @@ export interface Facet<F> {
 	set(fields: Partial<F>): void;
 	/** Runs `fn` and adds its duration to `<facet>.<step>_ms`, even when it throws. */
 	time<T>(step: string, fn: () => T | Promise<T>): Promise<T>;
+	/** `time` for an effect: adds its duration however it ends, interruption included. */
+	timed(
+		step: string,
+	): <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 }
 
 interface RequestState {
@@ -250,6 +255,16 @@ function requestIds(headers: Headers): { id: string; traceId?: string } {
  * A domain's own section of the request event. Fields are written as
  * `<name>.<key>`, so the domain owns its schema and telemetry stays ignorant of it.
  */
+function addDuration(
+	state: RequestState | undefined,
+	key: string,
+	start: number,
+): void {
+	if (!state || state.done) return;
+	const previous = Number(state.fields.get(key) ?? 0);
+	state.fields.set(key, round(previous + performance.now() - start));
+}
+
 export function facet<F extends { [K in keyof F]: Scalar }>(
 	name: string,
 ): Facet<F> {
@@ -270,13 +285,18 @@ export function facet<F extends { [K in keyof F]: Scalar }>(
 			try {
 				return await fn();
 			} finally {
-				if (state && !state.done) {
-					const key = `${name}.${step}_ms`;
-					const previous = Number(state.fields.get(key) ?? 0);
-					state.fields.set(key, round(previous + performance.now() - start));
-				}
+				addDuration(state, `${name}.${step}_ms`, start);
 			}
 		},
+		timed: (step) => (self) =>
+			Effect.suspend(() => {
+				const state = active();
+				const start = performance.now();
+				return Effect.ensuring(
+					self,
+					Effect.sync(() => addDuration(state, `${name}.${step}_ms`, start)),
+				);
+			}),
 	};
 }
 

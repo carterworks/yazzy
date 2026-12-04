@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { Effect } from "effect";
 import { event, facet, log, withRequestEvent } from "./telemetry";
 
 type Line = Record<string, unknown>;
@@ -195,6 +196,29 @@ describe("facets", () => {
 		});
 		await response.text();
 		expect(requestEvents()[0]?.["widget.paint_ms"]).toBeGreaterThanOrEqual(4);
+	});
+
+	test("times effects however they end, interruption included", async () => {
+		const response = await serve(async () => {
+			await Effect.runPromise(
+				Effect.sleep(5).pipe(widget.timed("ok"), widget.timed("ok")),
+			);
+			await Effect.runPromiseExit(
+				Effect.sleep(5).pipe(
+					Effect.andThen(Effect.fail("no")),
+					widget.timed("failed"),
+				),
+			);
+			await Effect.runPromiseExit(
+				Effect.never.pipe(widget.timed("interrupted"), Effect.timeout(5)),
+			);
+			return new Response("ok");
+		});
+		await response.text();
+		const e = requestEvents()[0];
+		expect(e?.["widget.ok_ms"]).toBeGreaterThanOrEqual(8);
+		expect(e?.["widget.failed_ms"]).toBeGreaterThanOrEqual(4);
+		expect(e?.["widget.interrupted_ms"]).toBeGreaterThanOrEqual(4);
 	});
 
 	test("work done after the event was written is ignored", async () => {
