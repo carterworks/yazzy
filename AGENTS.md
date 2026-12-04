@@ -10,5 +10,6 @@
   If you change user-facing behavior on purpose, change the contract test in the same commit and say why in the commit message.
 
 - Contract tests drive the app only over HTTP, its stdout JSON lines and its SQLite file. Never import app code into them. Assert on meaning (statuses, headers, parsed elements, decoded payloads, log fields), not on snapshots or CSS classes.
+- Contract tests must not depend on Astro, because Astro is being replaced. That rules out `_astro/` paths, `/_server-islands/` URLs, `astro-*` markup, the startup banner and Astro route patterns. For anything a page loads after its first response, use `app.render(path)`, which returns the DOM after headless Chromium has run the page's scripts.
 - Contract test files share one app and one database, and run in any order. Give each file its own fixture path prefix. Compare counts before and after; never assume absolute counts.
 - Architecture direction and the migration plan are in `docs/adr/0001-effect-and-alchemy.md`.
