@@ -71,7 +71,7 @@ it whenever the schema changes:
 3. Insert one `articles` row with `sqlite3`: url `https://legacy.yazzy.test/kept-article`, title `Legacy Kept Article`, author `Ada Legacy`, language `en`, direction `ltr`, `published` 1700000000000, tags `old|kept`, markdown/text/html content containing `This legacy sentence must survive the upgrade.`, summary `<p>Legacy stored summary.</p>`. Set `createdAt` to 4102444800000: the far-future value keeps the row inside the home page's ten most recent once the rest of the suite has clipped newer articles.
 4. `PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;`, confirm `SELECT count(*) FROM __drizzle_migrations` is 4, and copy the file to `test/contract/legacy.sqlite3` (never commit a `-wal` or `-shm`).
 
-`/api/og` downloads its fonts from a CDN, so those checks need internet; `CONTRACT_OFFLINE=1` skips them.
+`/api/og` bundles its fonts, so its checks do not need internet.
 
 Checks on what a browser shows after the page's scripts run, such as the AI summary, render the page in headless Chromium. The dev shell provides it on Linux; elsewhere, point `CONTRACT_CHROMIUM` at a Chrome or Chromium binary. Without one, those checks are skipped.
 

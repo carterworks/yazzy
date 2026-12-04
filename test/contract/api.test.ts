@@ -8,7 +8,6 @@ import { articleHtml, html } from "./fixtures";
 import { contractApp } from "./harness";
 
 const app = await contractApp();
-const offline = Boolean(process.env["CONTRACT_OFFLINE"]);
 const version = (
 	JSON.parse(
 		readFileSync(join(import.meta.dir, "../../package.json"), "utf8"),
@@ -235,37 +234,32 @@ describe("the app's SQLite file", () => {
 });
 
 describe("GET /api/og", () => {
-	test.if(!offline)(
-		"renders a 1200x630 PNG that differs by theme",
-		async () => {
-			const pathname = fixturePath("og");
-			const articleUrl = await clipFixture(pathname, {
-				title: "OG Article",
-				author: "Ada Lovelace",
-				published: "2024-01-02",
-			});
+	test("renders a 1200x630 PNG that differs by theme", async () => {
+		const pathname = fixturePath("og");
+		const articleUrl = await clipFixture(pathname, {
+			title: "OG Article",
+			author: "Ada Lovelace",
+			published: "2024-01-02",
+		});
 
-			const ogPath = (theme?: string) =>
-				`/api/og?url=${encodeURIComponent(articleUrl)}${theme ? `&theme=${theme}` : ""}`;
-			const light = await app.request(ogPath());
-			expect(light.response.status).toBe(200);
-			expect(light.response.headers.get("content-type")).toBe("image/png");
-			expect(light.response.headers.get("cache-control")).toBe(
-				"public, max-age=31536000, immutable",
-			);
-			expect(Array.from(light.body.slice(0, 8))).toEqual([
-				0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-			]);
-			expect(pngHeader(light.body)).toEqual({ width: 1200, height: 630 });
+		const ogPath = (theme?: string) =>
+			`/api/og?url=${encodeURIComponent(articleUrl)}${theme ? `&theme=${theme}` : ""}`;
+		const light = await app.request(ogPath());
+		expect(light.response.status).toBe(200);
+		expect(light.response.headers.get("content-type")).toBe("image/png");
+		expect(light.response.headers.get("cache-control")).toBe(
+			"public, max-age=31536000, immutable",
+		);
+		expect(Array.from(light.body.slice(0, 8))).toEqual([
+			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+		]);
+		expect(pngHeader(light.body)).toEqual({ width: 1200, height: 630 });
 
-			const dark = await app.request(ogPath("dark"));
-			expect(dark.response.status).toBe(200);
-			expect(pngHeader(dark.body)).toEqual({ width: 1200, height: 630 });
-			expect(Buffer.compare(light.body, dark.body)).not.toBe(0);
-		},
-		// The first OG request downloads fonts from cdn.jsdelivr.net.
-		30_000,
-	);
+		const dark = await app.request(ogPath("dark"));
+		expect(dark.response.status).toBe(200);
+		expect(pngHeader(dark.body)).toEqual({ width: 1200, height: 630 });
+		expect(Buffer.compare(light.body, dark.body)).not.toBe(0);
+	}, 30_000);
 
 	test("rejects a missing url with a 400", async () => {
 		const { response, text } = await app.request("/api/og");

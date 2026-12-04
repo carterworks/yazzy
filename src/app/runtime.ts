@@ -5,6 +5,7 @@ import { ArticleStore } from "../db/ArticleStore";
 import { Database } from "../db/Database";
 import { Clipper } from "../services/clipper";
 import { Markdown } from "../services/markdown";
+import { OgImage } from "../services/og-image";
 import { PublicFetch } from "../services/public-fetch";
 import { Summarizer } from "../services/summarizer";
 import { AppConfig } from "./AppConfig";
@@ -23,6 +24,7 @@ export const AppLayer = Layer.mergeAll(
 	Clipper.layer.pipe(
 		Layer.provideMerge(Layer.mergeAll(PublicFetch.layer, Markdown.layer)),
 	),
+	OgImage.layer,
 	Summarizer.layer,
 ).pipe(Layer.provideMerge(Layer.mergeAll(AppConfig.layer, Platform)));
 

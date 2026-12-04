@@ -40,6 +40,7 @@ ARG PORT=4321
 COPY --from=build /app/dist /app/dist
 COPY --from=build /app/node_modules /app/node_modules
 COPY --from=build /app/src/db/migrations /app/src/db/migrations
+COPY --from=build /app/src/assets/fonts /app/src/assets/fonts
 COPY --from=build /app/package.json /app/package.json
 
 # Start the server by default, this can be overwritten at runtime
