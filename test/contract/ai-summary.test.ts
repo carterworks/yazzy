@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { parseHTML } from "linkedom";
 import { articleHtml, html, prose } from "./fixtures";
-import { contractApp, type Line } from "./harness";
+import { contractApp, type Line, waitFor } from "./harness";
 
 const app = await contractApp();
 
@@ -124,26 +124,32 @@ function callsFor(marker: string) {
 
 interface RenderedSummary {
 	text: string;
-	/** The wide event of the request that asked the model, if one did. */
-	aiEvent?: Line;
+	/** Waits for the wide event of the request that asked the model for this page's summary. */
+	aiEvent(): Promise<Line>;
 }
 
 /** Opens the clip page in a browser and returns its text once the summary has loaded. */
 async function renderSummary(pathname: string): Promise<RenderedSummary> {
 	const linesBefore = app.lines.length;
-	const { document } = parseHTML(
-		await app.render(app.fixtures.clipPath(pathname)),
-	);
+	const page = app.fixtures.clipPath(pathname);
+	const { document } = parseHTML(await app.render(page));
 	const text = document.body.textContent ?? "";
-	if (!app.hasLogs) return { text };
-	await Bun.sleep(50);
-	const aiEvent = app.lines
-		.slice(linesBefore)
-		.find(
-			(line) =>
-				line["event"] === "http.request" &&
-				line["ai.model_requested"] !== undefined,
-		);
+	const isRequest = (line: Line) => line["event"] === "http.request";
+	// Logs tailed from a file can arrive late, so an earlier test's model
+	// request may land after linesBefore: look only after this page's own event.
+	const aiEvent = () =>
+		waitFor(() => {
+			const lines = app.lines.slice(linesBefore);
+			const pageAt = lines.findLastIndex(
+				(line) => isRequest(line) && line["url.path"] === page,
+			);
+			if (pageAt === -1) return undefined;
+			return lines
+				.slice(pageAt + 1)
+				.find(
+					(line) => isRequest(line) && line["ai.model_requested"] !== undefined,
+				);
+		}, `the model request's wide event after ${page}`);
 	return { text, aiEvent };
 }
 
@@ -216,7 +222,8 @@ describe.if(app.hasBrowser)("the AI summary", () => {
 		expect(requestBody.input).toContain("</article>");
 
 		if (app.hasLogs) {
-			expect(summary.aiEvent).toMatchObject({
+			const aiEvent = await summary.aiEvent();
+			expect(aiEvent).toMatchObject({
 				level: "info",
 				outcome: "ok",
 				"http.response.status_code": 200,
@@ -225,8 +232,8 @@ describe.if(app.hasBrowser)("the AI summary", () => {
 				"ai.tokens_in": 111,
 				"ai.tokens_out": 22,
 			});
-			expect(typeof summary.aiEvent?.["ai.completion_ms"]).toBe("number");
-			expect(typeof summary.aiEvent?.["ai.cost_usd"]).toBe("number");
+			expect(typeof aiEvent["ai.completion_ms"]).toBe("number");
+			expect(typeof aiEvent["ai.cost_usd"]).toBe("number");
 		}
 	});
 
@@ -294,17 +301,16 @@ describe.if(app.hasBrowser)("the AI summary", () => {
 		expect(summary.text).toContain("Failed to retrieve AI summary");
 		expect(summary.text).toContain("No auth credentials found");
 		if (app.hasLogs) {
-			expect(summary.aiEvent).toMatchObject({
+			const aiEvent = await summary.aiEvent();
+			expect(aiEvent).toMatchObject({
 				"http.response.status_code": 200,
 				level: "warn",
 				outcome: "error",
 				"ai.model_requested": MODEL_REQUESTED,
 			});
-			expect(typeof summary.aiEvent?.["error.type"]).toBe("string");
-			expect(typeof summary.aiEvent?.["ai.completion_ms"]).toBe("number");
-			expect(summary.text).toContain(
-				String(summary.aiEvent?.["error.message"]),
-			);
+			expect(typeof aiEvent["error.type"]).toBe("string");
+			expect(typeof aiEvent["ai.completion_ms"]).toBe("number");
+			expect(summary.text).toContain(String(aiEvent["error.message"]));
 		}
 	});
 

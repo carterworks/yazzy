@@ -25,7 +25,8 @@ import { FixtureServer } from "./fixtures";
  * - `url`: an app already running at CONTRACT_BASE_URL, started with the env
  *   from `appEnv()` and CONTRACT_FIXTURE_PORT fixed. Log assertions need
  *   CONTRACT_LOG_FILE (its stdout) and database ones CONTRACT_DB_PATH; tests
- *   that need what isn't given are skipped.
+ *   that need what isn't given are skipped. CONTRACT_LEGACY_DB=1 says the
+ *   app's database started as a copy of `legacy.sqlite3`.
  *
  * Every target that owns a database starts it from `legacy.sqlite3`, a file
  * written by the current release, so the suite exercises the in-place upgrade.
@@ -436,6 +437,7 @@ function startUrl(app: ContractApp) {
 	if (!baseUrl) throw new Error("CONTRACT_TARGET=url needs CONTRACT_BASE_URL");
 	app.baseUrl = baseUrl.replace(/\/$/, "");
 	app.dbPath = process.env["CONTRACT_DB_PATH"];
+	app.hasLegacyDb = process.env["CONTRACT_LEGACY_DB"] === "1";
 	const logFile = process.env["CONTRACT_LOG_FILE"];
 	app.hasLogs = Boolean(logFile);
 	if (logFile) app.tailLogFile(logFile);
