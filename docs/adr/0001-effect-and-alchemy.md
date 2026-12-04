@@ -142,6 +142,7 @@ Each step is its own PR. Each one keeps `bun test`, `bun run check`, `test:contr
 
 - Self-hosters see the same env vars and image. The plain-process start command changes once, in step 7, and the README says so. OTLP and `DATABASE_URL` are new, optional variables.
 - Found while writing the contract suite: `og:image` on clip pages is `http://localhost:<port>/api/og?...` even for requests with `Host: yazzy.carter.works`, because Astro's Node server ignores the `Host` header unless `security.allowedDomains` is set. Social previews are probably broken in production. The contract checks only the path and query, so a fix in either option doesn't fight it.
+- Also found: the AI summary is not sanitized. DOMPurify reports itself unsupported under linkedom and returns its input unchanged, so script in a model response runs on yazzy's origin. A clipped page could get there by prompt injection. Clipped article bodies are safe, because defuddle strips script and handlers, and a contract test pins that. Failed clips also log their full URL, query string included, in `error.message`. Both bugs are pinned as `test.failing`.
 - Effect 4.2 is two days old, and Alchemy 2 is in beta. Exact versions are pinned, and Alchemy stays out of the runtime, so a breaking beta change affects deploys only.
 - `CLIP_ALLOW_PRIVATE_HOSTS` is a test-only escape hatch. The contract suite depends on it, and the migrated app must keep it.
 

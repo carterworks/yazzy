@@ -59,6 +59,10 @@ All commands are run from the root of the project, from a terminal:
 
 `/api/og` downloads its fonts from a CDN, so those checks need internet; `CONTRACT_OFFLINE=1` skips them.
 
+Checks on what a browser shows after the page's scripts run, such as the AI summary, render the page in headless Chromium. The dev shell provides it on Linux; elsewhere, point `CONTRACT_CHROMIUM` at a Chrome or Chromium binary. Without one, those checks are skipped.
+
+Known bugs are pinned with `test.failing`, which asserts the correct behavior and passes while the app still gets it wrong. When one is fixed, bun reports it, and the test becomes a plain `test`.
+
 ## Logging
 
 yazzy writes one JSON line per request to stdout (a "wide event") with the route, status, duration, cache hit, clipping step timings, AI model and token usage, memory, and any error. Point any log collector at stdout; nothing is host-specific. Query strings are never logged.
