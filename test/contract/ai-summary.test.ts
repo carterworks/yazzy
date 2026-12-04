@@ -230,9 +230,7 @@ describe.if(app.hasBrowser)("the AI summary", () => {
 		}
 	});
 
-	// Known bug: DOMPurify reports itself unsupported under linkedom, so it
-	// returns the model's HTML unchanged. Flip to a plain test once it's fixed.
-	test.failing("strips active content from the model's HTML", async () => {
+	test("strips active content from the model's HTML", async () => {
 		const pathname = "/ai-summary/xss";
 		serveArticle(pathname, XSS_MARKER);
 

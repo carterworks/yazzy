@@ -1,17 +1,5 @@
-import createDomPurify from "dompurify";
-import { parseHTML } from "linkedom";
 import { AI_ENABLED, fetchCompletion } from "./ai";
-
-// Lazy-loaded DOMPurify instance
-let domPurifyInstance: ReturnType<typeof createDomPurify> | null = null;
-
-function getDOMPurify(): ReturnType<typeof createDomPurify> {
-	if (!domPurifyInstance) {
-		const { window } = parseHTML("<!DOCTYPE html>");
-		domPurifyInstance = createDomPurify(window);
-	}
-	return domPurifyInstance;
-}
+import { sanitizeSummary } from "./sanitize";
 
 const systemPrompt = `## ROLE
 You are a professional summarization assistant.
@@ -94,5 +82,5 @@ export async function summarize(text: string): Promise<string> {
 		generationDate,
 		result.text,
 	);
-	return getDOMPurify().sanitize(generationMessage);
+	return sanitizeSummary(generationMessage);
 }
