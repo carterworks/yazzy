@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { Effect } from "effect";
+import { Context, Effect, Fiber } from "effect";
 import pkg from "../../package.json" with { type: "json" };
 
 type Scalar = string | number | boolean;
@@ -18,7 +18,7 @@ export interface Facet<F> {
 	): <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 }
 
-interface RequestState {
+export interface RequestState {
 	readonly id: string;
 	readonly fields: Map<string, unknown>;
 	error?: unknown;
@@ -83,8 +83,20 @@ function rssBytes(): number | undefined {
 
 const toMb = (bytes: number) => Math.round(bytes / 1048576);
 
+/** The request event of the running fiber, for requests served by the Effect router. */
+export const CurrentRequest = Context.Reference<RequestState | undefined>(
+	"yazzy/telemetry/CurrentRequest",
+	{ defaultValue: () => undefined },
+);
+
+// Effect-served requests carry their state on the fiber; Astro-served ones in
+// AsyncLocalStorage, which Effect fibers started inside them also see.
+function current(): RequestState | undefined {
+	return Fiber.getCurrent()?.getRef(CurrentRequest) ?? storage.getStore();
+}
+
 function active(): RequestState | undefined {
-	const state = storage.getStore();
+	const state = current();
 	return state && !state.done ? state : undefined;
 }
 
@@ -225,7 +237,7 @@ function processEvent(level: Level, name: string, err: unknown): void {
 		ts: new Date().toISOString(),
 		level,
 		event: name,
-		"request.id": storage.getStore()?.id,
+		"request.id": current()?.id,
 		...describeError(err),
 	});
 }
@@ -235,10 +247,13 @@ function processEvent(level: Level, name: string, err: unknown): void {
 const REQUEST_ID = /^[A-Za-z0-9._:-]{1,64}$/;
 const TRACEPARENT = /^[\da-f]{2}-([\da-f]{32})-[\da-f]{16}-[\da-f]{2}$/;
 
-function requestIds(headers: Headers): { id: string; traceId?: string } {
-	const traceId = headers.get("traceparent")?.trim().match(TRACEPARENT)?.[1];
+function requestIds(header: (name: string) => string | undefined): {
+	id: string;
+	traceId?: string;
+} {
+	const traceId = header("traceparent")?.trim().match(TRACEPARENT)?.[1];
 	const validTraceId = traceId && !/^0+$/.test(traceId) ? traceId : undefined;
-	const incoming = headers.get("x-request-id")?.trim();
+	const incoming = header("x-request-id")?.trim();
 	if (incoming && REQUEST_ID.test(incoming)) {
 		return { id: incoming, traceId: validTraceId };
 	}
@@ -251,10 +266,6 @@ function requestIds(headers: Headers): { id: string; traceId?: string } {
 
 // ---------- public interface ----------
 
-/**
- * A domain's own section of the request event. Fields are written as
- * `<name>.<key>`, so the domain owns its schema and telemetry stays ignorant of it.
- */
 function addDuration(
 	state: RequestState | undefined,
 	key: string,
@@ -265,6 +276,10 @@ function addDuration(
 	state.fields.set(key, round(previous + performance.now() - start));
 }
 
+/**
+ * A domain's own section of the request event. Fields are written as
+ * `<name>.<key>`, so the domain owns its schema and telemetry stays ignorant of it.
+ */
 export function facet<F extends { [K in keyof F]: Scalar }>(
 	name: string,
 ): Facet<F> {
@@ -292,9 +307,11 @@ export function facet<F extends { [K in keyof F]: Scalar }>(
 			Effect.suspend(() => {
 				const state = active();
 				const start = performance.now();
-				return Effect.ensuring(
-					self,
-					Effect.sync(() => addDuration(state, `${name}.${step}_ms`, start)),
+				return self.pipe(
+					Effect.withSpan(`${name}.${step}`),
+					Effect.ensuring(
+						Effect.sync(() => addDuration(state, `${name}.${step}_ms`, start)),
+					),
 				);
 			}),
 	};
@@ -324,7 +341,7 @@ function logAt(level: Exclude<Level, "fatal">) {
 			level,
 			event: "log",
 			msg,
-			"request.id": storage.getStore()?.id,
+			"request.id": current()?.id,
 			...extra,
 		});
 	};
@@ -338,31 +355,40 @@ export const log = {
 	error: logAt("error"),
 };
 
-/**
- * Runs one request inside its own wide event and writes that event exactly
- * once: after the response body has streamed, failed, or been abandoned.
- */
-export async function withRequestEvent(
-	request: Request,
-	meta: { route: string },
-	handle: () => Promise<Response>,
-): Promise<Response> {
-	if (storage.getStore()) return handle();
+export interface RequestInfo {
+	readonly method: string;
+	readonly path: string;
+	readonly route: string;
+	readonly header: (name: string) => string | undefined;
+}
+
+/** One request's wide event, from its first byte in to its last byte out. */
+export interface RequestEvent {
+	readonly state: RequestState;
+	readonly id: string;
+	readonly traceId: string | undefined;
+	/** Time since the request began, formatted for X-Response-Time. */
+	elapsed(): string;
+	fail(err: unknown): void;
+	/** Writes the event; only the first call counts. */
+	finish(status: number, bodyBytes: number, aborted?: boolean): void;
+}
+
+export function beginRequest(info: RequestInfo): RequestEvent {
 	ensureStarted();
 
 	const start = performance.now();
 	const rssStart = rssBytes();
-	const { id, traceId } = requestIds(request.headers);
-	const url = new URL(request.url);
-	const userAgent = request.headers.get("user-agent");
+	const { id, traceId } = requestIds(info.header);
+	const userAgent = info.header("user-agent");
 	const state: RequestState = { id, fields: new Map(), done: false };
 
 	const head: Fields = {
 		"request.id": id,
 		"trace.id": traceId,
-		"http.request.method": request.method,
-		"http.route": meta.route,
-		"url.path": url.pathname,
+		"http.request.method": info.method,
+		"http.route": info.route,
+		"url.path": info.path,
 		"user_agent.original": userAgent ? userAgent.slice(0, 256) : undefined,
 	};
 
@@ -402,21 +428,55 @@ export async function withRequestEvent(
 		}
 	};
 
+	return {
+		state,
+		id,
+		traceId,
+		elapsed: () => `${round(performance.now() - start)}ms`,
+		fail: (err) => recordError(state, err),
+		finish,
+	};
+}
+
+// Astro sometimes hands body chunks over as strings.
+function chunkBytes(value: unknown): number {
+	if (typeof value === "string") return encoder.encode(value).byteLength;
+	return (value as Uint8Array | undefined)?.byteLength ?? 0;
+}
+
+/**
+ * Runs one request inside its own wide event and writes that event exactly
+ * once: after the response body has streamed, failed, or been abandoned.
+ */
+export async function withRequestEvent(
+	request: Request,
+	meta: { route: string },
+	handle: () => Promise<Response>,
+): Promise<Response> {
+	if (storage.getStore()) return handle();
+
+	const event = beginRequest({
+		method: request.method,
+		path: new URL(request.url).pathname,
+		route: meta.route,
+		header: (name) => request.headers.get(name) ?? undefined,
+	});
+
 	let response: Response;
 	try {
-		response = await storage.run(state, handle);
+		response = await storage.run(event.state, handle);
 	} catch (err) {
-		recordError(state, err);
-		finish(500, 0);
+		event.fail(err);
+		event.finish(500, 0);
 		throw err;
 	}
 
 	const headers = new Headers(response.headers);
-	headers.set("X-Request-Id", id);
-	headers.set("X-Response-Time", `${round(performance.now() - start)}ms`);
+	headers.set("X-Request-Id", event.id);
+	headers.set("X-Response-Time", event.elapsed());
 
 	if (!response.body) {
-		finish(response.status, 0);
+		event.finish(response.status, 0);
 		return rebuild(response, null, headers);
 	}
 
@@ -428,22 +488,19 @@ export async function withRequestEvent(
 				const { done, value } = await reader.read();
 				if (done) {
 					controller.close();
-					finish(response.status, bytes);
+					event.finish(response.status, bytes);
 					return;
 				}
-				bytes +=
-					typeof value === "string"
-						? encoder.encode(value).byteLength
-						: (value?.byteLength ?? 0);
+				bytes += chunkBytes(value);
 				controller.enqueue(value);
 			} catch (err) {
-				recordError(state, err);
-				finish(response.status, bytes);
+				event.fail(err);
+				event.finish(response.status, bytes);
 				controller.error(err);
 			}
 		},
 		async cancel(reason) {
-			finish(response.status, bytes, true);
+			event.finish(response.status, bytes, true);
 			await reader.cancel(reason);
 		},
 	});

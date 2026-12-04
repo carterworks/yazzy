@@ -1,9 +1,12 @@
 import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import { facet } from "../services/telemetry";
 import type { ReadablePage } from "../types";
 
 const LIST_DELIMITER = "|";
+
+const telemetry = facet<{ hit: boolean }>("cache");
 
 interface ArticleRow {
 	readonly url: string;
@@ -76,11 +79,16 @@ export class ArticleStore extends Context.Service<
 			const sql = yield* SqlClient;
 			return ArticleStore.of({
 				insert: Effect.fn("ArticleStore.insert")(function* (article) {
-					yield* sql`INSERT INTO articles ${sql.insert(toRow(article))}`;
+					yield* sql`INSERT INTO articles ${sql.insert(toRow(article))}`.pipe(
+						telemetry.timed("insert"),
+					);
 				}),
 				get: Effect.fn("ArticleStore.get")(function* (url) {
 					const [row] =
-						yield* sql<ArticleRow>`SELECT * FROM articles WHERE url = ${url} LIMIT 1`;
+						yield* sql<ArticleRow>`SELECT * FROM articles WHERE url = ${url} LIMIT 1`.pipe(
+							telemetry.timed("lookup"),
+						);
+					telemetry.set({ hit: row !== undefined });
 					return row ? toReadablePage(row) : undefined;
 				}),
 				setSummary: Effect.fn("ArticleStore.setSummary")(

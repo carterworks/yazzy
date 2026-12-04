@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Effect } from "effect";
-import { event, facet, log, withRequestEvent } from "./telemetry";
+import {
+	beginRequest,
+	CurrentRequest,
+	event,
+	facet,
+	log,
+	withRequestEvent,
+} from "./telemetry";
 
 type Line = Record<string, unknown>;
 
@@ -219,6 +226,46 @@ describe("facets", () => {
 		expect(e?.["widget.ok_ms"]).toBeGreaterThanOrEqual(8);
 		expect(e?.["widget.failed_ms"]).toBeGreaterThanOrEqual(4);
 		expect(e?.["widget.interrupted_ms"]).toBeGreaterThanOrEqual(4);
+	});
+
+	test("effects record into the request on their own fiber, without AsyncLocalStorage", async () => {
+		const begin = (path: string) =>
+			beginRequest({
+				method: "GET",
+				path,
+				route: path,
+				header: () => undefined,
+			});
+		const first = begin("/first");
+		const second = begin("/second");
+		const work = (color: string, request: typeof first) =>
+			Effect.gen(function* () {
+				yield* Effect.sleep(5).pipe(widget.timed("dry"));
+				widget.set({ color });
+				event.error(new Error(color));
+			}).pipe(Effect.provideService(CurrentRequest, request.state));
+
+		await Effect.runPromise(
+			Effect.all([work("green", first), work("blue", second)], {
+				concurrency: "unbounded",
+			}),
+		);
+		first.finish(200, 0);
+		second.finish(200, 0);
+
+		const [a, b] = requestEvents();
+		expect(a).toMatchObject({
+			"url.path": "/first",
+			"widget.color": "green",
+			"error.message": "green",
+		});
+		expect(b).toMatchObject({
+			"url.path": "/second",
+			"widget.color": "blue",
+			"error.message": "blue",
+		});
+		expect(a?.["widget.dry_ms"]).toBeGreaterThanOrEqual(4);
+		expect(b?.["widget.dry_ms"]).toBeGreaterThanOrEqual(4);
 	});
 
 	test("work done after the event was written is ignored", async () => {
