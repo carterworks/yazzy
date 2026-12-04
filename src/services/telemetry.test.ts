@@ -193,11 +193,9 @@ describe("facets", () => {
 			Effect.gen(function* () {
 				widget.set({ color: "red", size: 3 });
 				widget.set({ shiny: true });
-				const value = yield* Effect.promise(() =>
-					widget.time("polish", async () => {
-						await Bun.sleep(5);
-						return 42;
-					}),
+				const value = yield* Effect.sleep("5 millis").pipe(
+					Effect.as(42),
+					widget.timed("polish"),
 				);
 				expect(value).toBe(42);
 				return HttpServerResponse.text("ok");
@@ -211,26 +209,6 @@ describe("facets", () => {
 			"widget.shiny": true,
 		});
 		expect(e?.["widget.polish_ms"]).toBeGreaterThanOrEqual(4);
-	});
-
-	test("repeated steps accumulate, and failed steps are still timed", async () => {
-		const response = await serve(
-			Effect.gen(function* () {
-				widget.time("paint", () => 1);
-				widget.time("paint", () => 2);
-				yield* Effect.promise(() =>
-					widget
-						.time("paint", async () => {
-							await Bun.sleep(5);
-							throw new Error("nope");
-						})
-						.catch(() => {}),
-				);
-				return HttpServerResponse.text("ok");
-			}),
-		);
-		await response.text();
-		expect(requestEvents()[0]?.["widget.paint_ms"]).toBeGreaterThanOrEqual(4);
 	});
 
 	test("times effects however they end, interruption included", async () => {
@@ -261,7 +239,7 @@ describe("facets", () => {
 		expect(e?.["widget.interrupted_ms"]).toBeGreaterThanOrEqual(4);
 	});
 
-	test("effects record into the request on their own fiber, without AsyncLocalStorage", async () => {
+	test("concurrent effects record into their own request", async () => {
 		const begin = (path: string) =>
 			beginRequest({
 				method: "GET",
@@ -322,7 +300,11 @@ describe("facets", () => {
 
 	test("outside a request, facets and events do nothing", async () => {
 		expect(() => widget.set({ color: "blue" })).not.toThrow();
-		expect(await widget.time("polish", () => "still runs")).toBe("still runs");
+		expect(
+			await Effect.runPromise(
+				Effect.succeed("still runs").pipe(widget.timed("polish")),
+			),
+		).toBe("still runs");
 		expect(() => event.error(new Error("x"))).not.toThrow();
 		expect(event.id()).toBeUndefined();
 		expect(lines).toHaveLength(0);

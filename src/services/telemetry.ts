@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { Context, Effect, Fiber } from "effect";
 import pkg from "../../package.json" with { type: "json" };
 
@@ -10,9 +9,7 @@ type Fields = Record<string, unknown>;
 export interface Facet<F> {
 	/** Adds fields to the current request's event as `<facet>.<key>`. */
 	set(fields: Partial<F>): void;
-	/** Runs `fn` and adds its duration to `<facet>.<step>_ms`, even when it throws. */
-	time<T>(step: string, fn: () => T | Promise<T>): Promise<T>;
-	/** `time` for an effect: adds its duration however it ends, interruption included. */
+	/** Adds the effect's duration to `<facet>.<step>_ms` however it ends, interruption included. */
 	timed(
 		step: string,
 	): <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
@@ -51,9 +48,6 @@ const RESERVED_NAMESPACES = new Set([
 	"log",
 ]);
 
-const storage = new AsyncLocalStorage<RequestState>();
-const encoder = new TextEncoder();
-
 function env(name: string): string | undefined {
 	return globalThis.process?.env?.[name];
 }
@@ -83,16 +77,14 @@ function rssBytes(): number | undefined {
 
 const toMb = (bytes: number) => Math.round(bytes / 1048576);
 
-/** The request event of the running fiber, for requests served by the Effect router. */
+/** The request event of the running fiber. */
 export const CurrentRequest = Context.Reference<RequestState | undefined>(
 	"yazzy/telemetry/CurrentRequest",
 	{ defaultValue: () => undefined },
 );
 
-// Effect-served requests carry their state on the fiber; Astro-served ones in
-// AsyncLocalStorage, which Effect fibers started inside them also see.
 function current(): RequestState | undefined {
-	return Fiber.getCurrent()?.getRef(CurrentRequest) ?? storage.getStore();
+	return Fiber.getCurrent()?.getRef(CurrentRequest);
 }
 
 function active(): RequestState | undefined {
@@ -206,8 +198,8 @@ function ensureStarted(): void {
 	proc.on("uncaughtExceptionMonitor", (err) => {
 		processEvent("fatal", "process.uncaught_exception", err);
 	});
-	// The Node adapter already keeps the process alive on unhandled rejections,
-	// so listening here doesn't change behaviour; it just ties them to a request.
+	// Listening also keeps one stray rejection from taking the server down, as the
+	// old Node adapter did, and ties it to the request it came from.
 	proc.on("unhandledRejection", (reason) => {
 		const state = active();
 		if (state) recordError(state, reason);
@@ -292,15 +284,6 @@ export function facet<F extends { [K in keyof F]: Scalar }>(
 			if (!state) return;
 			for (const [key, value] of Object.entries(fields)) {
 				if (value !== undefined) state.fields.set(`${name}.${key}`, value);
-			}
-		},
-		async time(step, fn) {
-			const state = active();
-			const start = performance.now();
-			try {
-				return await fn();
-			} finally {
-				addDuration(state, `${name}.${step}_ms`, start);
 			}
 		},
 		timed: (step) => (self) =>
@@ -436,90 +419,4 @@ export function beginRequest(info: RequestInfo): RequestEvent {
 		fail: (err) => recordError(state, err),
 		finish,
 	};
-}
-
-// Astro sometimes hands body chunks over as strings.
-function chunkBytes(value: unknown): number {
-	if (typeof value === "string") return encoder.encode(value).byteLength;
-	return (value as Uint8Array | undefined)?.byteLength ?? 0;
-}
-
-/**
- * Runs one request inside its own wide event and writes that event exactly
- * once: after the response body has streamed, failed, or been abandoned.
- */
-export async function withRequestEvent(
-	request: Request,
-	meta: { route: string },
-	handle: () => Promise<Response>,
-): Promise<Response> {
-	if (storage.getStore()) return handle();
-
-	const event = beginRequest({
-		method: request.method,
-		path: new URL(request.url).pathname,
-		route: meta.route,
-		header: (name) => request.headers.get(name) ?? undefined,
-	});
-
-	let response: Response;
-	try {
-		response = await storage.run(event.state, handle);
-	} catch (err) {
-		event.fail(err);
-		event.finish(500, 0);
-		throw err;
-	}
-
-	const headers = new Headers(response.headers);
-	headers.set("X-Request-Id", event.id);
-	headers.set("X-Response-Time", event.elapsed());
-
-	if (!response.body) {
-		event.finish(response.status, 0);
-		return rebuild(response, null, headers);
-	}
-
-	const reader = response.body.getReader();
-	let bytes = 0;
-	const body = new ReadableStream<Uint8Array>({
-		async pull(controller) {
-			try {
-				const { done, value } = await reader.read();
-				if (done) {
-					controller.close();
-					event.finish(response.status, bytes);
-					return;
-				}
-				bytes += chunkBytes(value);
-				controller.enqueue(value);
-			} catch (err) {
-				event.fail(err);
-				event.finish(response.status, bytes);
-				controller.error(err);
-			}
-		},
-		async cancel(reason) {
-			event.finish(response.status, bytes, true);
-			await reader.cancel(reason);
-		},
-	});
-	return rebuild(response, body, headers);
-}
-
-function rebuild(
-	original: Response,
-	body: ReadableStream<Uint8Array> | null,
-	headers: Headers,
-): Response {
-	const response = new Response(body, {
-		status: original.status,
-		statusText: original.statusText,
-		headers,
-	});
-	// Astro attaches cookies and other state to the Response via symbols.
-	for (const symbol of Object.getOwnPropertySymbols(original)) {
-		Reflect.set(response, symbol, Reflect.get(original, symbol));
-	}
-	return response;
 }
