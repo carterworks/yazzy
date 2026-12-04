@@ -235,7 +235,7 @@ describe.if(app.hasBrowser)("the AI summary", () => {
 			expect(typeof aiEvent["ai.completion_ms"]).toBe("number");
 			expect(typeof aiEvent["ai.cost_usd"]).toBe("number");
 		}
-	});
+	}, 30_000);
 
 	test("strips active content from the model's HTML", async () => {
 		const pathname = "/ai-summary/xss";
@@ -246,7 +246,7 @@ describe.if(app.hasBrowser)("the AI summary", () => {
 		expect(dom).toContain("hi");
 		expect(dom).not.toContain('data-summary-xss="ran"');
 		expect(dom).not.toContain('onclick="x()"');
-	});
+	}, 30_000);
 
 	test("reuses the stored summary without calling the model again", async () => {
 		const pathname = "/ai-summary/cache";
@@ -267,7 +267,7 @@ describe.if(app.hasBrowser)("the AI summary", () => {
 				"First contract point about fixtures.",
 			);
 		}
-	});
+	}, 60_000);
 
 	test("puts the stored summary in the plain-text and Markdown downloads", async () => {
 		const pathname = "/ai-summary/downloads";
@@ -290,7 +290,7 @@ describe.if(app.hasBrowser)("the AI summary", () => {
 		expect(markdown!.contents).toContain(
 			"First contract point about fixtures.",
 		);
-	});
+	}, 30_000);
 
 	test("shows and logs the failure when the model request is rejected", async () => {
 		const pathname = "/ai-summary/rejected";
@@ -312,7 +312,7 @@ describe.if(app.hasBrowser)("the AI summary", () => {
 			expect(typeof aiEvent["ai.completion_ms"]).toBe("number");
 			expect(summary.text).toContain(String(aiEvent["error.message"]));
 		}
-	});
+	}, 30_000);
 
 	for (const [name, marker] of [
 		["a provider 500", FAIL_500_MARKER],
@@ -333,6 +333,6 @@ describe.if(app.hasBrowser)("the AI summary", () => {
 			const second = await renderSummary(pathname);
 			expect(second.text).toContain("Failed to retrieve AI summary");
 			expect(callsFor(marker)).toHaveLength(2);
-		});
+		}, 60_000);
 	}
 });

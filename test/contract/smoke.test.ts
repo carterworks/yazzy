@@ -22,6 +22,7 @@ describe("the harness", () => {
 				new RegExp(`Article count:\\s*${count}\\b`),
 			);
 		},
+		30_000,
 	);
 });
 

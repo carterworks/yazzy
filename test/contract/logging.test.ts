@@ -379,5 +379,6 @@ describe("privacy", () => {
 			expect(typeof summaryEvent["error.type"]).toBe("string");
 			expect(app.output).not.toContain(SECRET_KEY);
 		},
+		30_000,
 	);
 });

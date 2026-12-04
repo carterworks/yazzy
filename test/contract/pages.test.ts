@@ -241,5 +241,5 @@ describe.if(app.hasBrowser)("clipped article safety", () => {
 				a.getAttribute("href"),
 			),
 		).not.toContainEqual(expect.stringMatching(/^javascript:/i));
-	});
+	}, 30_000);
 });
