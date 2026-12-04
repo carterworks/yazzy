@@ -1,40 +1,51 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { Effect } from "effect";
-import {
-	beginRequest,
-	CurrentRequest,
-	event,
-	facet,
-	log,
-	withRequestEvent,
-} from "./telemetry";
+import { Effect, Layer, Stream } from "effect";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { WideEvent } from "../http/WideEvent";
+import { beginRequest, CurrentRequest, event, facet, log } from "./telemetry";
 
 type Line = Record<string, unknown>;
 
 let lines: Line[] = [];
 let consoleSpy: ReturnType<typeof spyOn>;
+let disposers: Array<() => Promise<void>> = [];
 
 beforeEach(() => {
 	lines = [];
+	disposers = [];
 	consoleSpy = spyOn(console, "log").mockImplementation((value: unknown) => {
 		lines.push(JSON.parse(String(value)));
 	});
 });
 
-afterEach(() => {
+afterEach(async () => {
 	consoleSpy.mockRestore();
+	await Promise.all(disposers.splice(0).map((dispose) => dispose()));
 });
 
 const requestEvents = () => lines.filter((l) => l["event"] === "http.request");
 
 function serve(
-	handle: () => Promise<Response>,
-	init: { url?: string; headers?: Record<string, string> } = {},
+	handler: Effect.Effect<HttpServerResponse.HttpServerResponse>,
+	init: {
+		url?: string;
+		headers?: Record<string, string>;
+		route?: `/${string}` | "*";
+	} = {},
 ) {
-	const request = new Request(init.url ?? "http://localhost/some/path", {
-		headers: init.headers,
-	});
-	return withRequestEvent(request, { route: "/some/[path]" }, handle);
+	const web = HttpRouter.toWebHandler(
+		HttpRouter.add("GET", init.route ?? "/some/:path", handler).pipe(
+			Layer.provide(WideEvent.layer),
+		),
+		{ disableLogger: true },
+	);
+	disposers.push(web.dispose);
+	return web.handler(
+		new Request(init.url ?? "http://localhost/some/path", {
+			headers: init.headers,
+		}),
+	);
 }
 
 function slowBody(chunks: string[], delayMs: number) {
@@ -52,6 +63,15 @@ function slowBody(chunks: string[], delayMs: number) {
 	});
 }
 
+function streaming(chunks: string[], delayMs: number) {
+	return HttpServerResponse.stream(
+		Stream.fromReadableStream({
+			evaluate: () => slowBody(chunks, delayMs),
+			onError: (error) => error,
+		}),
+	);
+}
+
 class UpstreamBrokeError extends Error {
 	override name = "UpstreamBrokeError";
 }
@@ -59,7 +79,7 @@ class UpstreamBrokeError extends Error {
 describe("request events", () => {
 	test("emits one event only after the body has been fully read", async () => {
 		const response = await serve(
-			async () => new Response(slowBody(["hello ", "world"], 30)),
+			Effect.succeed(streaming(["hello ", "world"], 30)),
 		);
 		expect(requestEvents()).toHaveLength(0);
 
@@ -74,7 +94,7 @@ describe("request events", () => {
 			outcome: "ok",
 			"service.name": "yazzy",
 			"http.request.method": "GET",
-			"http.route": "/some/[path]",
+			"http.route": "/some/:path",
 			"url.path": "/some/path",
 			"http.response.status_code": 200,
 			"http.response.body_bytes": new TextEncoder().encode(body).byteLength,
@@ -85,7 +105,7 @@ describe("request events", () => {
 	});
 
 	test("request id is returned in the X-Request-Id header and logged", async () => {
-		const response = await serve(async () => new Response("ok"));
+		const response = await serve(Effect.succeed(HttpServerResponse.text("ok")));
 		await response.text();
 		const id = response.headers.get("x-request-id");
 		expect(id).toBeTruthy();
@@ -93,23 +113,29 @@ describe("request events", () => {
 	});
 
 	test("never logs query strings", async () => {
-		const response = await serve(async () => new Response("ok"), {
-			url: "http://localhost/https://example.com/post?token=secret",
-		});
+		const response = await serve(
+			Effect.succeed(HttpServerResponse.text("ok")),
+			{
+				url: "http://localhost/some/https://example.com/post?token=secret",
+				route: "/some/*",
+			},
+		);
 		await response.text();
-		expect(requestEvents()[0]?.["url.path"]).toBe("/https://example.com/post");
+		expect(requestEvents()[0]?.["url.path"]).toBe(
+			"/some/https://example.com/post",
+		);
 		expect(JSON.stringify(lines)).not.toContain("secret");
 	});
 
 	test("emits immediately for responses without a body", async () => {
-		await serve(async () => new Response(null, { status: 204 }));
+		await serve(Effect.succeed(HttpServerResponse.empty({ status: 204 })));
 		expect(requestEvents()).toHaveLength(1);
 		expect(requestEvents()[0]?.["http.response.status_code"]).toBe(204);
 	});
 
 	test("a client disconnect still produces exactly one event", async () => {
 		const response = await serve(
-			async () => new Response(slowBody(["a", "b", "c"], 1000)),
+			Effect.succeed(streaming(["a", "b", "c"], 1000)),
 		);
 		const reader = response.body?.getReader();
 		await reader?.read();
@@ -118,26 +144,16 @@ describe("request events", () => {
 		expect(requestEvents()).toHaveLength(1);
 		expect(requestEvents()[0]?.["outcome"]).toBe("aborted");
 	});
-
-	test("a nested request event passes through without a second event", async () => {
-		const response = await serve(() =>
-			withRequestEvent(
-				new Request("http://localhost/inner"),
-				{ route: "/inner" },
-				async () => new Response("ok"),
-			),
-		);
-		await response.text();
-		expect(requestEvents()).toHaveLength(1);
-		expect(requestEvents()[0]?.["http.route"]).toBe("/some/[path]");
-	});
 });
 
 describe("request ids", () => {
 	test("reuses a well-formed incoming x-request-id", async () => {
-		const response = await serve(async () => new Response("ok"), {
-			headers: { "x-request-id": "proxy-abc-123" },
-		});
+		const response = await serve(
+			Effect.succeed(HttpServerResponse.text("ok")),
+			{
+				headers: { "x-request-id": "proxy-abc-123" },
+			},
+		);
 		await response.text();
 		expect(response.headers.get("x-request-id")).toBe("proxy-abc-123");
 		expect(requestEvents()[0]?.["request.id"]).toBe("proxy-abc-123");
@@ -145,9 +161,10 @@ describe("request ids", () => {
 
 	test("replaces junk or overlong incoming ids", async () => {
 		for (const junk of ["x".repeat(200), "has spaces", "<script>"]) {
-			const response = await serve(async () => new Response("ok"), {
-				headers: { "x-request-id": junk },
-			});
+			const response = await serve(
+				Effect.succeed(HttpServerResponse.text("ok")),
+				{ headers: { "x-request-id": junk } },
+			);
 			await response.text();
 			expect(response.headers.get("x-request-id")).not.toBe(junk);
 		}
@@ -155,9 +172,12 @@ describe("request ids", () => {
 
 	test("uses the trace id from a W3C traceparent header", async () => {
 		const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
-		const response = await serve(async () => new Response("ok"), {
-			headers: { traceparent: `00-${traceId}-00f067aa0ba902b7-01` },
-		});
+		const response = await serve(
+			Effect.succeed(HttpServerResponse.text("ok")),
+			{
+				headers: { traceparent: `00-${traceId}-00f067aa0ba902b7-01` },
+			},
+		);
 		await response.text();
 		expect(requestEvents()[0]?.["request.id"]).toBe(traceId);
 		expect(requestEvents()[0]?.["trace.id"]).toBe(traceId);
@@ -169,16 +189,20 @@ describe("facets", () => {
 	const widget = facet<WidgetFields>("widget");
 
 	test("namespaces fields and step timings under the facet name", async () => {
-		const response = await serve(async () => {
-			widget.set({ color: "red", size: 3 });
-			widget.set({ shiny: true });
-			const value = await widget.time("polish", async () => {
-				await Bun.sleep(5);
-				return 42;
-			});
-			expect(value).toBe(42);
-			return new Response("ok");
-		});
+		const response = await serve(
+			Effect.gen(function* () {
+				widget.set({ color: "red", size: 3 });
+				widget.set({ shiny: true });
+				const value = yield* Effect.promise(() =>
+					widget.time("polish", async () => {
+						await Bun.sleep(5);
+						return 42;
+					}),
+				);
+				expect(value).toBe(42);
+				return HttpServerResponse.text("ok");
+			}),
+		);
 		await response.text();
 		const e = requestEvents()[0];
 		expect(e).toMatchObject({
@@ -190,37 +214,46 @@ describe("facets", () => {
 	});
 
 	test("repeated steps accumulate, and failed steps are still timed", async () => {
-		const response = await serve(async () => {
-			widget.time("paint", () => 1);
-			widget.time("paint", () => 2);
-			await widget
-				.time("paint", async () => {
-					await Bun.sleep(5);
-					throw new Error("nope");
-				})
-				.catch(() => {});
-			return new Response("ok");
-		});
+		const response = await serve(
+			Effect.gen(function* () {
+				widget.time("paint", () => 1);
+				widget.time("paint", () => 2);
+				yield* Effect.promise(() =>
+					widget
+						.time("paint", async () => {
+							await Bun.sleep(5);
+							throw new Error("nope");
+						})
+						.catch(() => {}),
+				);
+				return HttpServerResponse.text("ok");
+			}),
+		);
 		await response.text();
 		expect(requestEvents()[0]?.["widget.paint_ms"]).toBeGreaterThanOrEqual(4);
 	});
 
 	test("times effects however they end, interruption included", async () => {
-		const response = await serve(async () => {
-			await Effect.runPromise(
-				Effect.sleep(5).pipe(widget.timed("ok"), widget.timed("ok")),
-			);
-			await Effect.runPromiseExit(
-				Effect.sleep(5).pipe(
-					Effect.andThen(Effect.fail("no")),
-					widget.timed("failed"),
-				),
-			);
-			await Effect.runPromiseExit(
-				Effect.never.pipe(widget.timed("interrupted"), Effect.timeout(5)),
-			);
-			return new Response("ok");
-		});
+		const response = await serve(
+			Effect.gen(function* () {
+				yield* Effect.sleep("5 millis").pipe(
+					widget.timed("ok"),
+					widget.timed("ok"),
+				);
+				yield* Effect.exit(
+					Effect.sleep("5 millis").pipe(
+						Effect.andThen(Effect.fail("no")),
+						widget.timed("failed"),
+					),
+				);
+				yield* Effect.never.pipe(
+					widget.timed("interrupted"),
+					Effect.timeout("5 millis"),
+					Effect.ignore,
+				);
+				return HttpServerResponse.text("ok");
+			}),
+		);
 		await response.text();
 		const e = requestEvents()[0];
 		expect(e?.["widget.ok_ms"]).toBeGreaterThanOrEqual(8);
@@ -269,15 +302,22 @@ describe("facets", () => {
 	});
 
 	test("work done after the event was written is ignored", async () => {
-		let later: () => void = () => {};
-		const response = await serve(async () => {
-			later = () => widget.set({ color: "late" });
-			return new Response("ok");
+		const request = beginRequest({
+			method: "GET",
+			path: "/late",
+			route: "/late",
+			header: () => undefined,
 		});
-		await response.text();
-		later();
-		expect(requestEvents()).toHaveLength(1);
-		expect(requestEvents()[0]?.["widget.color"]).toBeUndefined();
+		const work = Effect.sync(() => widget.set({ color: "late" })).pipe(
+			Effect.provideService(CurrentRequest, request.state),
+		);
+
+		request.finish(200, 0);
+		await Effect.runPromise(work);
+
+		const events = requestEvents().filter((l) => l["url.path"] === "/late");
+		expect(events).toHaveLength(1);
+		expect(events[0]?.["widget.color"]).toBeUndefined();
 	});
 
 	test("outside a request, facets and events do nothing", async () => {
@@ -296,14 +336,16 @@ describe("facets", () => {
 });
 
 describe("errors", () => {
-	test("a throwing handler still produces one event, then rethrows", async () => {
+	test("a throwing handler still produces one event, then answers 500", async () => {
 		const cause = new TypeError("connection refused");
 		const failure = new UpstreamBrokeError("could not fetch", { cause });
-		await expect(
-			serve(async () => {
+		const response = await serve(
+			Effect.sync(() => {
 				throw failure;
 			}),
-		).rejects.toBe(failure);
+		);
+		expect(response.status).toBe(500);
+		await response.text();
 
 		const events = requestEvents();
 		expect(events).toHaveLength(1);
@@ -324,10 +366,12 @@ describe("errors", () => {
 			[502, "error"],
 		] as const) {
 			lines = [];
-			const response = await serve(async () => {
-				event.error(new UpstreamBrokeError("bad"));
-				return new Response("bad", { status });
-			});
+			const response = await serve(
+				Effect.sync(() => {
+					event.error(new UpstreamBrokeError("bad"));
+					return HttpServerResponse.text("bad", { status });
+				}),
+			);
 			await response.text();
 			expect(requestEvents()[0]).toMatchObject({
 				level,
@@ -339,15 +383,17 @@ describe("errors", () => {
 
 	test("query strings in error messages, stacks and causes are redacted", async () => {
 		const cause = new Error("GET https://a.test/x?token=cause-secret failed");
-		const response = await serve(async () => {
-			event.error(
-				new UpstreamBrokeError(
-					"Failed to fetch https://a.test/page?sig=message-secret&b=2#top: 404",
-					{ cause },
-				),
-			);
-			return new Response("bad", { status: 502 });
-		});
+		const response = await serve(
+			Effect.sync(() => {
+				event.error(
+					new UpstreamBrokeError(
+						"Failed to fetch https://a.test/page?sig=message-secret&b=2#top: 404",
+						{ cause },
+					),
+				);
+				return HttpServerResponse.text("bad", { status: 502 });
+			}),
+		);
 		await response.text();
 		const logged = JSON.stringify(requestEvents()[0]);
 		for (const secret of ["message-secret", "cause-secret", "b=2"]) {
@@ -362,10 +408,12 @@ describe("errors", () => {
 	});
 
 	test("non-Error throwables are still described", async () => {
-		const response = await serve(async () => {
-			event.error("plain string failure");
-			return new Response("ok", { status: 500 });
-		});
+		const response = await serve(
+			Effect.sync(() => {
+				event.error("plain string failure");
+				return HttpServerResponse.text("ok", { status: 500 });
+			}),
+		);
 		await response.text();
 		expect(requestEvents()[0]).toMatchObject({
 			"error.type": "string",
@@ -377,7 +425,9 @@ describe("errors", () => {
 		consoleSpy.mockImplementation(() => {
 			throw new Error("stdout is gone");
 		});
-		const response = await serve(async () => new Response("still fine"));
+		const response = await serve(
+			Effect.succeed(HttpServerResponse.text("still fine")),
+		);
 		expect(await response.text()).toBe("still fine");
 	});
 });
@@ -385,11 +435,13 @@ describe("errors", () => {
 describe("log lines", () => {
 	test("carry the request id when written during a request", async () => {
 		let id: string | undefined;
-		const response = await serve(async () => {
-			id = event.id();
-			log.warn("cache miss storm", { count: 3 });
-			return new Response("ok");
-		});
+		const response = await serve(
+			Effect.sync(() => {
+				id = event.id();
+				log.warn("cache miss storm", { count: 3 });
+				return HttpServerResponse.text("ok");
+			}),
+		);
 		await response.text();
 		const line = lines.find((l) => l["msg"] === "cache miss storm");
 		expect(line).toMatchObject({
