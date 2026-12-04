@@ -247,15 +247,18 @@ export class ContractApp {
 				);
 			}
 			try {
-				await fetch(`${baseUrl}/`, {
+				const response = await fetch(`${baseUrl}/`, {
 					redirect: "manual",
 					signal: AbortSignal.timeout(2000),
 				});
-				this.baseUrl = baseUrl;
-				return;
-			} catch {
-				await Bun.sleep(50);
-			}
+				// The server can accept connections a moment before the app is
+				// ready, answering 503 meanwhile.
+				if (response.status !== 503) {
+					this.baseUrl = baseUrl;
+					return;
+				}
+			} catch {}
+			await Bun.sleep(50);
 		}
 		throw new Error(
 			`Timed out waiting for ${baseUrl} to serve\n${this.output}`,
