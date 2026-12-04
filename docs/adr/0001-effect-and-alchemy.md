@@ -118,10 +118,12 @@ The `Dockerfile` image is the unit everywhere.
 | Stage                   | Resources                                                                                                                                                                                | Credentials                                         |
 | :---------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------- |
 | `selfhost`              | `Docker.Image` from the Dockerfile, `Docker.Volume` for `/data`, `Docker.Container`                                                                                                      | None. State is `Alchemy.localState()` (`.alchemy/`) |
-| `fly`                   | `Docker.Image` pushed to `registry.fly.io`, `Fly.App`, `Fly.Machine` with a 1 GB `mounts` volume and `services` matching `fly.toml`. Replaces `fly.toml` and `flyctl deploy` once proven | Fly token, owner only                               |
+| `fly`                   | `Docker.Image` pushed to `registry.fly.io`, `Fly.App`, `Fly.Machine` with a 1 GB `mounts` volume and `services` matching `fly.toml`. Replaces `fly.toml` and `flyctl deploy` once proven | `FLY_API_TOKEN`, plus Cloudflare for state (below)  |
 | `cloudflare` (deferred) | `Cloudflare.Container` running the same image behind a thin Worker                                                                                                                       | Cloudflare account                                  |
 
 Workers are not a target, but the app is kept from ruling them out (see section 6).
+
+The `fly` stage keeps its state in `Cloudflare.state()`. This is the account-wide store the owner's other Alchemy v2 projects already use: Alchemy keeps one per Cloudflare account, and every stack shares it, so yazzy joins it and creates nothing. CI follows the owner's other repos: `CI: true`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from GitHub secrets, `FLY_API_TOKEN` (already a yazzy repo secret), and `alchemy deploy --stage fly --yes`. The `selfhost` stage keeps `Alchemy.localState()` and needs no account.
 
 Plain-process self-hosting stays "build, then run one command with env vars", using either `node` or `bun`. Today that command is `bun dist/server/entry.mjs`. After Astro is gone it is `node dist/main.node.js` or `bun dist/main.bun.js`. No Alchemy, Docker or account is involved. `podman build` / `podman run` of the Dockerfile keeps working throughout.
 
@@ -185,8 +187,8 @@ Each step is its own set of small commits. Each commit that changes internals ke
    - Add `src/app.ts`, `src/main.node.ts` and `src/main.bun.ts`, and build CSS with the Tailwind CLI.
    - Update the Dockerfile and the README's self-hosting commands. Retire `src/e2e/logging.test.ts`.
    - Re-measure, and confirm the container runtime choice.
-8. **Alchemy `selfhost` stage.** Add `alchemy.run.ts` with the Docker provider and local state. Run the contract suite with `CONTRACT_TARGET=url` against the container Alchemy starts.
-9. **Alchemy `fly` stage.** Needs the owner's approval and Fly credentials. Do a shadow deploy to a second Fly app, run the contract suite against it, then move CI to `alchemy deploy --stage fly` and delete `fly.toml`.
+8. **Alchemy `selfhost` stage.** Add `alchemy.run.ts` with the Docker provider and local state. Run the contract suite with `CONTRACT_TARGET=url` against the container Alchemy starts. The `fly` stage may be written here too, on `Cloudflare.state()`, but it is only type-checked: no plan or deploy against Cloudflare or Fly.
+9. **Alchemy `fly` stage.** Needs the owner's approval and Fly credentials. Do a shadow deploy to a second Fly app, run the contract suite against it, then move CI to `alchemy deploy --stage fly --yes` (with `CI: true` and the secrets in section 4) and delete `fly.toml`.
 10. Optional: Turso through `DATABASE_URL`, with the contract suite also run against it, and evaluating Cloudflare.
 
 ## Consequences
@@ -207,7 +209,7 @@ Answered by the PM on behalf of the owner when the ADR was accepted.
 2. **Drizzle.** Move the queries to `effect/sql` and drop `drizzle-orm` at runtime. `drizzle-kit` keeps generating migrations.
 3. **`/api/db-dump`.** Kept on every backend. Non-file backends produce a SQLite snapshot, so users see the same behavior.
 4. **OG fonts.** Bundled in the repo, not fetched from a CDN.
-5. **Alchemy state in CI.** Deferred to step 9, pending the owner's answer.
+5. **Alchemy state in CI.** Answered by the owner: the `fly` stage uses `Cloudflare.state()`, the existing account-wide store shared by the owner's other Alchemy v2 stacks, and yazzy bootstraps or creates nothing. CI sets `CI: true` and takes `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `FLY_API_TOKEN` from GitHub secrets, then runs `alchemy deploy --stage fly --yes`. `selfhost` keeps `Alchemy.localState()`.
 6. **Cloudflare.** Not a goal for now. `Database` and `OgImage` stay swappable Layers, and no work goes into Workers. Runtime-neutral app code (section 6) and a wasm resvg keep Workers within reach, but don't build for them.
 7. **Templates.** `hono/jsx`, because it escapes by default.
 8. **Docker provider on podman.** Verified in step 8.
