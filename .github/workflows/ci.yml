@@ -1,0 +1,28 @@
+name: CI
+on:
+  pull_request:
+
+jobs:
+  test:
+    name: Check and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the Bun version the Dockerfile pins
+        id: bun
+        run: echo "version=$(sed -n 's/^ARG BUN_VERSION=//p' Dockerfile)" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      # check fixes and formats in place, so a diff means the PR skipped it.
+      - run: bun run check && git diff --exit-code
+      - run: bun run test
+      # The runner's google-chrome renders pages for app.render(), and its
+      # rootless podman builds and runs the image.
+      - run: bun run test:contract
+      - run: bun run test:contract:node
+      - run: bun run test:contract:container
