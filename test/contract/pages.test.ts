@@ -22,8 +22,8 @@ function serve(pathname: string, options: Parameters<typeof articleHtml>[1]) {
 	fixtures.route(pathname, () => html(articleHtml(pathname, options)));
 }
 
-const clip = (pathname: string, query = "") =>
-	app.request(fixtures.clipPath(pathname, query));
+const clip = (pathname: string, query = "", init?: RequestInit) =>
+	app.request(fixtures.clipPath(pathname, query), init);
 
 describe("the home page", () => {
 	test("advertises the clipping form", async () => {
@@ -118,6 +118,7 @@ describe("the clip page", () => {
 		expect(meta(document, "og:url")).toBe(articleUrl);
 		expect(meta(document, "og:type")).toBe("article");
 		const image = new URL(String(meta(document, "og:image")));
+		expect(image.origin).toBe(app.baseUrl);
 		expect(image.pathname).toBe("/api/og");
 		expect(image.searchParams.get("url")).toBe(articleUrl);
 		expect(image.searchParams.get("author")).toBe(author);
@@ -131,6 +132,18 @@ describe("the clip page", () => {
 			(img) => img.getAttribute("src"),
 		);
 		expect(imageSources).toContain(`${new URL("/asset.png", articleUrl)}`);
+	});
+
+	test("points og:image at the public origin a proxy forwards", async () => {
+		const pathname = "/pages/render/proxied";
+		serve(pathname, { title: "Proxied Article" });
+		const { response, text } = await clip(pathname, "", {
+			headers: { host: "yazzy.example", "x-forwarded-proto": "https" },
+		});
+		expect(response.status).toBe(200);
+		const image = new URL(String(meta(documentOf(text), "og:image")));
+		expect(image.origin).toBe("https://yazzy.example");
+		expect(image.pathname).toBe("/api/og");
 	});
 
 	test("renders a right-to-left article with direction", async () => {

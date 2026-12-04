@@ -26,6 +26,7 @@ import {
 	getArticleUrlFromPath,
 	getOgDescription,
 	getPlainTextSummary,
+	publicOrigin,
 } from "../utils";
 
 function getFilename(title: string): string {
@@ -178,7 +179,7 @@ if (article.author) {
 if (article.published) {
 	ogImageParams.set("published", formatDate(article.published));
 }
-const ogImageUrl = new URL(`/api/og?${ogImageParams}`, Astro.url).toString();
+const ogImageUrl = `${publicOrigin(Astro.request)}/api/og?${ogImageParams}`;
 ---
 
 <BasePage title={`${article.title} | yazzy`} classes="">
