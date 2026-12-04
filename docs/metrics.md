@@ -19,3 +19,26 @@ Each table holds the median of three runs on a 12-thread x86-64 Linux workstatio
 | OG image, p50                           | 2,292 ms |
 | OG image, p95                           | 2,363 ms |
 | RSS after the OG images                 | 237 MB   |
+
+## Step 2: libSQL and effect/sql, Bun against Node (commit 5472752)
+
+Startup is the time from spawning the server to its first answered request, which opens and migrates the database. Node 24.22.3 ran `node dist/server/entry.mjs`, once with V8's defaults and once with `--max-old-space-size=256`.
+
+| Metric                             | Bun `--smol` | Node     | Node, 256 MB heap |
+| :--------------------------------- | :----------- | :------- | :---------------- |
+| Startup to first answer            | 412 ms       | 737 ms   | 728 ms            |
+| Idle RSS after startup             | 92 MB        | 178 MB   | 153 MB            |
+| Peak RSS during 200 uncached clips | 319 MB       | 707 MB   | 371 MB            |
+| RSS right after the clips          | 298 MB       | 707 MB   | 366 MB            |
+| RSS 5 s later                      | 181 MB       | 707 MB   | 362 MB            |
+| Uncached clip, mean                | 39 ms        | 49 ms    | 50 ms             |
+| Cached clip, p50                   | 9.1 ms       | 12.5 ms  | 13.0 ms           |
+| Cached clip, p95                   | 12.0 ms      | 19.7 ms  | 24.2 ms           |
+| First OG image                     | 2,504 ms     | 2,602 ms | 2,483 ms          |
+| OG image, p50                      | 2,268 ms     | 2,285 ms | 2,307 ms          |
+| OG image, p95                      | 2,403 ms     | 2,417 ms | 2,359 ms          |
+| RSS after the OG images            | 271 MB       | 830 MB   | 479 MB            |
+
+**The container keeps running Bun.** It starts in about half the time and uses less memory at every point. Node with V8's defaults never returns memory and reaches 830 MB, too close to Fly's 1 GB; capping its heap helps but still leaves it above Bun. Step 7 re-measures and confirms this.
+
+Against the baseline, Bun's idle RSS rose from 56 MB to 92 MB and its peak from 275 MB to 319 MB, from loading Effect and the libSQL native client. Cached clips went from 7.5 ms to 9.1 ms at p50. Memory settles back to about the same level (172 MB then, 181 MB now).

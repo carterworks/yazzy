@@ -89,6 +89,7 @@ const workDir = mkdtempSync(join(tmpdir(), "yazzy-measure-"));
 const port = freePort();
 const baseUrl = `http://127.0.0.1:${port}`;
 const [command, ...args] = values.cmd.split(" ");
+const spawnedAt = performance.now();
 const app = Bun.spawn([command!, ...args], {
 	cwd: ROOT,
 	stdin: "ignore",
@@ -120,6 +121,8 @@ try {
 			await Bun.sleep(50);
 		}
 	}
+	// Until the first answer, which opens and migrates the database.
+	const startupMs = Math.round(performance.now() - spawnedAt);
 	await Bun.sleep(2000);
 	const idleRssMb = rssMb(app.pid);
 
@@ -173,6 +176,7 @@ try {
 				bun: Bun.version,
 				clips,
 				cachedRequests,
+				startupMs,
 				idleRssMb,
 				peakRssMbDuringClips: Math.max(peakRssMb, afterClipsRssMb),
 				afterClipsRssMb,
