@@ -173,11 +173,14 @@ export class ContractApp {
 			],
 			{ stdin: "ignore", stdout: "pipe", stderr: "pipe" },
 		);
+		// A page that opens a dialog stalls headless Chromium indefinitely.
+		const timer = setTimeout(() => child.kill(), 20_000);
 		const [dom, errors, exitCode] = await Promise.all([
 			new Response(child.stdout).text(),
 			new Response(child.stderr).text(),
 			child.exited,
 		]);
+		clearTimeout(timer);
 		if (exitCode !== 0) {
 			throw new Error(`Chromium exited with ${exitCode}:\n${errors}`);
 		}
