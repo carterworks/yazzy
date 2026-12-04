@@ -108,7 +108,7 @@ function firstHeader(headers: Headers, name: string): string | undefined {
  * X-Forwarded-Proto, and the request URL the server sees is only ever local.
  */
 export function publicOrigin(
-	request: Request,
+	request: Pick<Request, "url" | "headers">,
 	baseUrl = process.env["BASE_URL"],
 ): string {
 	if (baseUrl) {

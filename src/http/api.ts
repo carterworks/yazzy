@@ -83,12 +83,4 @@ const og = HttpRouter.add(
 	}),
 );
 
-/** Every path these routes answer, so a host can send just those here. */
-export const API_PATHS: ReadonlySet<string> = new Set([
-	"/api/clip",
-	"/api/article-count",
-	"/api/db-dump",
-	"/api/og",
-]);
-
 export const ApiRoutes = Layer.mergeAll(clip, articleCount, dbDump, og);

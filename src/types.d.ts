@@ -34,12 +34,6 @@ declare module "bun" {
 	}
 }
 
-declare namespace App {
-	interface Locals {
-		clipFailure?: { status: number; message: string };
-	}
-}
-
 declare module "astro:middleware" {
 	export function defineMiddleware(
 		fn: (

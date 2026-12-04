@@ -171,7 +171,7 @@ describe("wide request events from the running app", () => {
 			outcome: "ok",
 			"service.name": "yazzy",
 			"http.request.method": "GET",
-			"http.route": "/[...url]",
+			"http.route": "/*",
 			"http.response.status_code": 200,
 			"http.response.body_bytes": body.byteLength,
 			"url.path": articlePath("fresh"),
@@ -285,12 +285,12 @@ describe("wide request events from the running app", () => {
 		expect(event["http.route"]).toBe("/");
 	});
 
-	test("the AI summary island is its own request, and AI failures are logged", async () => {
+	test("the AI summary is its own request, and AI failures are logged", async () => {
 		const page = await request(articlePath("island"));
-		const islandPath = page.text.match(/\/_server-islands\/[^"'\s]+/)?.[0];
+		const islandPath = page.text.match(/\/api\/summary\?[^"'\s]+/)?.[0];
 		expect(islandPath).toBeTruthy();
 		const island = await request(String(islandPath).replaceAll("&amp;", "&"));
-		expect(island.event["http.route"]).toBe("/_server-islands/[name]");
+		expect(island.event["http.route"]).toBe("/api/summary");
 		expect(island.event["request.id"]).not.toBe(page.event["request.id"]);
 		expect(island.response.status).toBe(200);
 		expect(island.event).toMatchObject({

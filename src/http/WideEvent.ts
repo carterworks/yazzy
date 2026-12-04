@@ -1,7 +1,8 @@
 import { Cause, Effect, Exit, Option, Stream } from "effect";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpRouter from "effect/http/HttpRouter";
-import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import type { HttpServerRequest as Request } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import {
@@ -13,8 +14,12 @@ import {
 // What nginx logs when the client hangs up before the response is ready.
 const CLIENT_CLOSED_REQUEST = 499;
 
-function pathOf(url: string): string {
-	return new URL(url, "http://localhost").pathname;
+// toURL keeps a path that starts with `//` as a path rather than a host.
+function pathOf(request: Request): string {
+	return Option.match(HttpServerRequest.toURL(request), {
+		onNone: () => request.url.split("?")[0] ?? "/",
+		onSome: (url) => url.pathname,
+	});
 }
 
 // The event is written once the body has been sent, failed or abandoned, so
@@ -66,11 +71,11 @@ function finishWithBody(
  */
 export const WideEvent = HttpRouter.middleware((app) =>
 	Effect.gen(function* () {
-		const request = yield* HttpServerRequest;
+		const request = yield* HttpServerRequest.HttpServerRequest;
 		const { route } = yield* HttpRouter.RouteContext;
 		const event = beginRequest({
 			method: request.method,
-			path: pathOf(request.url),
+			path: pathOf(request),
 			route: route.path,
 			header: (name) => request.headers[name],
 		});

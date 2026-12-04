@@ -5,6 +5,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { version } from "../../package.json" with { type: "json" };
 import { AppLayer, runtime } from "../app/runtime";
 import { ApiRoutes } from "./api";
+import { PageRoutes } from "./pages";
 import { WideEvent } from "./WideEvent";
 
 const VersionHeader = HttpRouter.middleware(
@@ -22,7 +23,7 @@ const NoRouterSpan = Layer.succeed(
 
 /** The routes Effect serves, with everything they need but the app's services. */
 export const HttpApp = Layer.mergeAll(
-	ApiRoutes.pipe(Layer.provide(WideEvent.layer)),
+	Layer.mergeAll(ApiRoutes, PageRoutes).pipe(Layer.provide(WideEvent.layer)),
 	VersionHeader,
 	NoRouterSpan,
 );
