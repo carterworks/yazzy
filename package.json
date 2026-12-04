@@ -6,7 +6,10 @@
 		"check": "tsc --noEmit && oxlint --fix && oxfmt",
 		"dev": "bun --bun astro dev",
 		"build": "bun --bun astro build && mkdir -p dist/src/db/migrations/meta && cp -r src/db/migrations/ dist/src/db/migrations/",
-		"preview": "bun --bun astro preview"
+		"preview": "bun --bun astro preview",
+		"test": "bun test",
+		"test:contract": "bun test --preload ./test/contract/setup.ts ./test/contract",
+		"test:contract:container": "CONTRACT_TARGET=container bun run test:contract"
 	},
 	"dependencies": {
 		"@astrojs/node": "^10.0.1",

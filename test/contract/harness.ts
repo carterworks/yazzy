@@ -1,0 +1,379 @@
+import { expect } from "bun:test";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import type { Subprocess } from "bun";
+import { FixtureServer } from "./fixtures";
+
+/**
+ * Boots yazzy once per test run and drives it only from the outside: HTTP,
+ * the JSON lines it writes to stdout, and its SQLite file. CONTRACT_TARGET
+ * picks what runs:
+ *
+ * - `process` (default): `bun run build`, then `bun run dist/server/entry.mjs`.
+ * - `container`: `podman build` the Dockerfile, then run the image on the host
+ *   network. CONTRACT_IMAGE skips the build and runs that image instead.
+ * - `url`: an app already running at CONTRACT_BASE_URL, started with the env
+ *   from `appEnv()` and CONTRACT_FIXTURE_PORT fixed. Log assertions need
+ *   CONTRACT_LOG_FILE (its stdout) and database ones CONTRACT_DB_PATH; tests
+ *   that need what isn't given are skipped.
+ */
+
+export type Line = Record<string, unknown>;
+export type Target = "process" | "container" | "url";
+
+export const ROOT = resolve(import.meta.dir, "../..");
+export const SECRET_KEY = "sk-contract-must-never-be-logged";
+export const LIMITS = { maxHtmlBytes: 65_536, timeoutMs: 1_000 } as const;
+
+export function appEnv(fixtureOrigin: string, dbPath: string) {
+	return {
+		NODE_ENV: "production",
+		HOST: "127.0.0.1",
+		PORT: "0",
+		DB_PATH: dbPath,
+		AI_API_KEY: SECRET_KEY,
+		AI_ENDPOINT: `${fixtureOrigin}/ai/v1`,
+		LOG_FORMAT: "json",
+		CLIP_ALLOW_PRIVATE_HOSTS: "127.0.0.1",
+		CLIP_MAX_HTML_BYTES: String(LIMITS.maxHtmlBytes),
+		CLIP_TIMEOUT_MS: String(LIMITS.timeoutMs),
+	};
+}
+
+class LogSink {
+	readonly lines: Line[] = [];
+	readonly raw: string[] = [];
+	#buffered = "";
+	readonly #decoder = new TextDecoder();
+
+	push(chunk: Uint8Array | string): void {
+		this.#buffered +=
+			typeof chunk === "string"
+				? chunk
+				: this.#decoder.decode(chunk, { stream: true });
+		let newline = this.#buffered.indexOf("\n");
+		while (newline !== -1) {
+			const line = this.#buffered.slice(0, newline);
+			this.#buffered = this.#buffered.slice(newline + 1);
+			this.raw.push(line);
+			try {
+				const parsed = JSON.parse(line);
+				if (parsed && typeof parsed === "object") this.lines.push(parsed);
+			} catch {
+				// Astro's startup banner and podman's own output are plain text.
+			}
+			newline = this.#buffered.indexOf("\n");
+		}
+	}
+
+	async drain(stream: ReadableStream<Uint8Array>): Promise<void> {
+		const reader = stream.getReader();
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) return;
+			this.push(value);
+		}
+	}
+
+	tail(path: string): () => void {
+		let offset = 0;
+		const timer = setInterval(() => {
+			if (!existsSync(path)) return;
+			const content = readFileSync(path);
+			if (content.byteLength > offset) {
+				this.push(content.subarray(offset));
+				offset = content.byteLength;
+			}
+		}, 20);
+		return () => clearInterval(timer);
+	}
+}
+
+export async function waitFor<T>(
+	find: () => T | undefined,
+	what: string,
+	ms = 5000,
+	context: () => string = () => "",
+): Promise<T> {
+	const deadline = Date.now() + ms;
+	while (Date.now() < deadline) {
+		const found = find();
+		if (found !== undefined) return found;
+		await Bun.sleep(10);
+	}
+	throw new Error(`Timed out waiting for ${what}\n${context()}`);
+}
+
+export interface Exchange {
+	response: Response;
+	body: Uint8Array;
+	text: string;
+	id: string | null;
+}
+
+export class ContractApp {
+	readonly #logs = new LogSink();
+	readonly #cleanups: (() => void)[] = [];
+	baseUrl = "";
+	dbPath: string | undefined;
+	hasLogs = true;
+
+	constructor(
+		readonly target: Target,
+		readonly fixtures: FixtureServer,
+	) {}
+
+	get lines(): Line[] {
+		return this.#logs.lines;
+	}
+
+	/** Every line the app has written so far, JSON or not. */
+	get output(): string {
+		return this.#logs.raw.join("\n");
+	}
+
+	get hasDb(): boolean {
+		return this.dbPath !== undefined;
+	}
+
+	onStop(cleanup: () => void): void {
+		this.#cleanups.push(cleanup);
+	}
+
+	stop(): void {
+		for (const cleanup of this.#cleanups.splice(0).reverse()) {
+			try {
+				cleanup();
+			} catch {
+				// Keep tearing down the rest.
+			}
+		}
+	}
+
+	collect(stream: ReadableStream<Uint8Array>): void {
+		void this.#logs.drain(stream);
+	}
+
+	tailLogFile(path: string): void {
+		this.onStop(this.#logs.tail(path));
+	}
+
+	async waitForListening(ms: number): Promise<string> {
+		return waitFor(
+			() => {
+				for (const line of this.#logs.raw) {
+					const match = line.match(/Server listening on (http:\/\/[\d.]+:\d+)/);
+					if (match?.[1]) return match[1];
+				}
+				return undefined;
+			},
+			"the server to listen",
+			ms,
+			() => this.output,
+		);
+	}
+
+	url(path: string): string {
+		return `${this.baseUrl}${path}`;
+	}
+
+	/** Fetches from the app without following redirects and reads the whole body. */
+	async request(path: string, init?: RequestInit): Promise<Exchange> {
+		const response = await fetch(this.url(path), {
+			redirect: "manual",
+			...init,
+		});
+		const body = new Uint8Array(await response.arrayBuffer());
+		return {
+			response,
+			body,
+			text: new TextDecoder().decode(body),
+			id: response.headers.get("x-request-id"),
+		};
+	}
+
+	eventsFor(id: string | null): Line[] {
+		return this.lines.filter(
+			(l) => l["event"] === "http.request" && l["request.id"] === id,
+		);
+	}
+
+	/** The single wide event logged for a request, once it has been written. */
+	async eventFor(id: string | null): Promise<Line> {
+		const event = await waitFor(
+			() => this.eventsFor(id)[0],
+			`the http.request event for request ${id}`,
+			5000,
+			() => this.output,
+		);
+		await Bun.sleep(50);
+		expect(this.eventsFor(id)).toHaveLength(1);
+		return event;
+	}
+
+	async requestWithEvent(
+		path: string,
+		init?: RequestInit,
+	): Promise<Exchange & { event: Line }> {
+		const exchange = await this.request(path, init);
+		return { ...exchange, event: await this.eventFor(exchange.id) };
+	}
+}
+
+function run(cmd: string[], what: string): void {
+	const result = Bun.spawnSync(cmd, {
+		cwd: ROOT,
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	if (result.exitCode !== 0) {
+		throw new Error(
+			`${what} failed (${cmd.join(" ")}):\n${result.stdout.toString()}\n${result.stderr.toString()}`,
+		);
+	}
+}
+
+function hostEnv() {
+	return { PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "" };
+}
+
+async function startProcess(app: ContractApp, workDir: string) {
+	if (!process.env["CONTRACT_SKIP_BUILD"]) {
+		run(["bun", "run", "build"], "Build");
+	}
+	app.dbPath = join(workDir, "articles.sqlite3");
+	const child: Subprocess<"ignore", "pipe", "pipe"> = Bun.spawn(
+		["bun", "run", "dist/server/entry.mjs"],
+		{
+			cwd: ROOT,
+			stdin: "ignore",
+			stdout: "pipe",
+			stderr: "pipe",
+			env: { ...hostEnv(), ...appEnv(app.fixtures.origin, app.dbPath) },
+		},
+	);
+	app.onStop(() => child.kill());
+	app.collect(child.stdout);
+	app.collect(child.stderr);
+	app.baseUrl = await app.waitForListening(15_000);
+}
+
+// Without a containers policy (a fresh Nix or CI machine), podman refuses to
+// pull; accept any image rather than asking for host-wide configuration.
+function podmanPolicyArgs(workDir: string): string[] {
+	const searched = [
+		join(process.env["HOME"] ?? "", ".config/containers/policy.json"),
+		"/etc/containers/policy.json",
+		"/usr/share/containers/policy.json",
+	];
+	if (searched.some(existsSync)) return [];
+	const policy = join(workDir, "policy.json");
+	writeFileSync(
+		policy,
+		JSON.stringify({ default: [{ type: "insecureAcceptAnything" }] }),
+	);
+	return ["--signature-policy", policy];
+}
+
+async function startContainer(app: ContractApp, workDir: string) {
+	const policy = podmanPolicyArgs(workDir);
+	let image = process.env["CONTRACT_IMAGE"];
+	if (!image) {
+		image = "localhost/yazzy-contract:latest";
+		run(["podman", "build", ...policy, "-t", image, "."], "podman build");
+	}
+	const dataDir = join(workDir, "data");
+	mkdirSync(dataDir);
+	app.dbPath = join(dataDir, "articles.sqlite3");
+	const name = `yazzy-contract-${process.pid}`;
+	const env = appEnv(app.fixtures.origin, "/data/articles.sqlite3");
+	const child = Bun.spawn(
+		[
+			"podman",
+			"run",
+			...policy,
+			"--rm",
+			"--name",
+			name,
+			"--network",
+			"host",
+			"--volume",
+			`${dataDir}:/data:Z`,
+			...Object.entries(env).flatMap(([key, value]) => [
+				"--env",
+				`${key}=${value}`,
+			]),
+			image,
+		],
+		{ cwd: ROOT, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+	);
+	app.onStop(() => {
+		Bun.spawnSync(["podman", "rm", "--force", "--time", "2", name]);
+		child.kill();
+	});
+	app.collect(child.stdout);
+	app.collect(child.stderr);
+	app.baseUrl = await app.waitForListening(60_000);
+}
+
+function startUrl(app: ContractApp) {
+	const baseUrl = process.env["CONTRACT_BASE_URL"];
+	if (!baseUrl) throw new Error("CONTRACT_TARGET=url needs CONTRACT_BASE_URL");
+	app.baseUrl = baseUrl.replace(/\/$/, "");
+	app.dbPath = process.env["CONTRACT_DB_PATH"];
+	const logFile = process.env["CONTRACT_LOG_FILE"];
+	app.hasLogs = Boolean(logFile);
+	if (logFile) app.tailLogFile(logFile);
+}
+
+async function boot(): Promise<ContractApp> {
+	const target = (process.env["CONTRACT_TARGET"] ?? "process") as Target;
+	if (!["process", "container", "url"].includes(target)) {
+		throw new Error(`Unknown CONTRACT_TARGET "${target}"`);
+	}
+	const fixtures = new FixtureServer(
+		Number(process.env["CONTRACT_FIXTURE_PORT"] ?? 0),
+	);
+	// The AI endpoint fails by default; tests that need a summary route it.
+	fixtures.routePrefix("/ai/", () =>
+		Response.json(
+			{ error: { code: 401, message: "No auth credentials found" } },
+			{ status: 401 },
+		),
+	);
+	const app = new ContractApp(target, fixtures);
+	app.onStop(() => fixtures.stop());
+	const workDir = mkdtempSync(join(tmpdir(), "yazzy-contract-"));
+	app.onStop(() => rmSync(workDir, { recursive: true, force: true }));
+	try {
+		if (target === "process") await startProcess(app, workDir);
+		else if (target === "container") await startContainer(app, workDir);
+		else startUrl(app);
+	} catch (err) {
+		app.stop();
+		throw err;
+	}
+	return app;
+}
+
+const shared = globalThis as { yazzyContractApp?: Promise<ContractApp> };
+
+/** The app under test, booted on first use and shared by every contract file. */
+export function contractApp(): Promise<ContractApp> {
+	shared.yazzyContractApp ??= boot();
+	return shared.yazzyContractApp;
+}
+
+/** Called once after every contract file has run; see setup.ts. */
+export async function stopContractApp(): Promise<void> {
+	const app = await shared.yazzyContractApp?.catch(() => undefined);
+	app?.stop();
+}
