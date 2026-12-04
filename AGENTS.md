@@ -3,7 +3,7 @@
 - Run Bun, tests and `bun run check` inside `nix develop`. The tests need Bun 1.4 or newer, and the dev shell pins it from the `Dockerfile`.
 - Use `podman`, not docker. It is in the dev shell.
 - `bun run check` runs tsc, oxlint and oxfmt, and so does the lefthook pre-commit hook. Never commit with `--no-verify`.
-- User-facing behavior is pinned by the contract suite in `test/contract/` (see the README). Any change to server internals must pass both:
+- User-facing behavior is pinned by the contract suite in `test/contract/` (see “Contract tests” in `README.md`). Any change to server internals must pass both:
   - `bun run test:contract`
   - `bun run test:contract:container`
 

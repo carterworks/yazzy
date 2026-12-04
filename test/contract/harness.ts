@@ -1,5 +1,6 @@
 import { expect } from "bun:test";
 import {
+	copyFileSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -25,6 +26,9 @@ import { FixtureServer } from "./fixtures";
  *   from `appEnv()` and CONTRACT_FIXTURE_PORT fixed. Log assertions need
  *   CONTRACT_LOG_FILE (its stdout) and database ones CONTRACT_DB_PATH; tests
  *   that need what isn't given are skipped.
+ *
+ * Every target that owns a database starts it from `legacy.sqlite3`, a file
+ * written by the current release, so the suite exercises the in-place upgrade.
  */
 
 export type Line = Record<string, unknown>;
@@ -39,6 +43,16 @@ export type Target = "process" | "node" | "container" | "url";
 export const ROOT = resolve(import.meta.dir, "../..");
 export const SECRET_KEY = "sk-contract-must-never-be-logged";
 export const LIMITS = { maxHtmlBytes: 65_536, timeoutMs: 1_000 } as const;
+
+const LEGACY_DATABASE = join(import.meta.dir, "legacy.sqlite3");
+
+// Starting from a file the previous release wrote is what makes the suite an
+// upgrade test: the app only serves these rows if its migrations kept them.
+function seedLegacyDatabase(app: ContractApp): void {
+	if (!app.dbPath) throw new Error("seedLegacyDatabase needs app.dbPath");
+	copyFileSync(LEGACY_DATABASE, app.dbPath);
+	app.hasLegacyDb = true;
+}
 
 export function appEnv(fixtureOrigin: string, dbPath: string, port: number) {
 	return {
@@ -131,6 +145,7 @@ export class ContractApp {
 	readonly #cleanups: (() => void)[] = [];
 	baseUrl = "";
 	dbPath: string | undefined;
+	hasLegacyDb = false;
 	hasLogs = true;
 	workDir = "";
 
@@ -333,6 +348,7 @@ async function startProcess(
 		run(["bun", "run", "build"], "Build");
 	}
 	app.dbPath = join(workDir, "articles.sqlite3");
+	seedLegacyDatabase(app);
 	const port = freePort();
 	const child: Subprocess<"ignore", "pipe", "pipe"> = Bun.spawn(
 		runtime === "bun"
@@ -382,6 +398,7 @@ async function startContainer(app: ContractApp, workDir: string) {
 	const dataDir = join(workDir, "data");
 	mkdirSync(dataDir);
 	app.dbPath = join(dataDir, "articles.sqlite3");
+	seedLegacyDatabase(app);
 	const name = `yazzy-contract-${process.pid}`;
 	const port = freePort();
 	const env = appEnv(app.fixtures.origin, "/data/articles.sqlite3", port);

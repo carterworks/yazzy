@@ -25,6 +25,8 @@ pnpm-debug.log*
 
 # databases
 *.sqlite*
+# the contract suite upgrades this committed database from the previous release
+!test/contract/legacy.sqlite3
 
 # tailwindcss output
 *.min.css

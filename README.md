@@ -59,6 +59,18 @@ All commands are run from the root of the project, from a terminal:
 | `container`         | `podman build` of the `Dockerfile`, then the image on the host network. `CONTRACT_IMAGE=<ref>` runs an existing image instead                                                                                                          |
 | `url`               | A server you started at `CONTRACT_BASE_URL` with the env from `appEnv()` in `test/contract/harness.ts` and `CONTRACT_FIXTURE_PORT`. Set `CONTRACT_LOG_FILE` (its stdout) and `CONTRACT_DB_PATH` to include the log and database checks |
 
+### Legacy database fixture
+
+`legacy.sqlite3` was written by the current release and is committed, so every
+target that owns a database starts from a file the old schema left behind. The
+suite therefore proves that a self-hosted database upgrades in place. Regenerate
+it whenever the schema changes:
+
+1. `nix develop -c bun run build`
+2. Start the build with `DB_PATH=/tmp/legacy.sqlite3 HOST=127.0.0.1 PORT=<free port> NODE_ENV=production nix develop -c bun run dist/server/entry.mjs`, wait for `GET /api/article-count` to answer, then kill that saved PID. This runs the real drizzle migrations.
+3. Insert one `articles` row with `sqlite3`: url `https://legacy.yazzy.test/kept-article`, title `Legacy Kept Article`, author `Ada Legacy`, language `en`, direction `ltr`, `published` 1700000000000, tags `old|kept`, markdown/text/html content containing `This legacy sentence must survive the upgrade.`, summary `<p>Legacy stored summary.</p>`. Set `createdAt` to 4102444800000: the far-future value keeps the row inside the home page's ten most recent once the rest of the suite has clipped newer articles.
+4. `PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;`, confirm `SELECT count(*) FROM __drizzle_migrations` is 4, and copy the file to `test/contract/legacy.sqlite3` (never commit a `-wal` or `-shm`).
+
 `/api/og` downloads its fonts from a CDN, so those checks need internet; `CONTRACT_OFFLINE=1` skips them.
 
 Checks on what a browser shows after the page's scripts run, such as the AI summary, render the page in headless Chromium. The dev shell provides it on Linux; elsewhere, point `CONTRACT_CHROMIUM` at a Chrome or Chromium binary. Without one, those checks are skipped.
