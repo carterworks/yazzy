@@ -2,7 +2,7 @@
 
 `bun run measure` (`scripts/measure.ts`) runs the production build the way the Dockerfile does: `bun --smol` with `BUN_JSC_forceGCSlowPaths=1`. It clips local fixture pages of about 60 KB of HTML each, so no network is needed. Numbers are for comparing builds on the same machine. Fly's VM has 1 GB of memory.
 
-Each table holds the median of three runs on a 12-thread x86-64 Linux workstation, with 200 uncached clips, 300 cached clips and 30 OG images.
+Every table before step 9 holds the median of three runs on a 12-thread x86-64 Linux workstation, with 200 uncached clips, 300 cached clips and 30 OG images. Step 9 ran on Fly instead, and step 10 says how its numbers were taken.
 
 ## Baseline: before the Effect migration (Astro 6, Bun 1.4.5, commit 14dea80)
 
@@ -44,6 +44,8 @@ Startup is the time from spawning the server to its first answered request, whic
 Against the baseline, Bun's idle RSS rose from 56 MB to 92 MB and its peak from 275 MB to 319 MB, from loading Effect and the libSQL native client. Cached clips went from 7.5 ms to 9.1 ms at p50. Memory settles back to about the same level (172 MB then, 181 MB now).
 
 ## Step 4: bundled fonts and wasm resvg
+
+**Superseded by steps 9 and 10.** Step 9 brought native resvg back, and step 10 replaced satori and both resvg builds with Takumi. This section records why wasm replaced native resvg at the time.
 
 `/api/og` now reads two committed TTFs at layer build and renders with
 `@resvg/resvg-wasm` instead of `@resvg/resvg-js`. The fonts are no longer
@@ -104,7 +106,7 @@ The image built from the `Dockerfile` went from 696 MB (commit c3c77fc, the last
 
 ## Step 9: on Fly, against main
 
-Two temporary apps ran side by side on shared-cpu-1x Machines with 1 GB in `sjc`: main's image (Astro, commit 719a486) and this branch's `fly` stage. Both clipped the same 60 random Wikipedia articles per run, uncached and then cached, then rendered 60 OG images, at the same time, from one client. Each Machine had a full CPU burst balance at the start. Memory is the bun process's RSS, sampled every second inside the Machine.
+Two temporary apps ran side by side on shared-cpu-1x Machines with 1 GB in `sjc`: main's image (Astro, commit 719a486) and this branch deployed to the temporary `fly-ab-branch-tmp` stage (`fly` is production). Both clipped the same 60 random Wikipedia articles per run, uncached and then cached, then rendered 60 OG images, at the same time, from one client. Each Machine had a full CPU burst balance at the start. Memory is the bun process's RSS, sampled every second inside the Machine.
 
 | Concurrency 1      | main           | branch         |
 | :----------------- | :------------- | :------------- |
@@ -122,10 +124,27 @@ Two temporary apps ran side by side on shared-cpu-1x Machines with 1 GB in `sjc`
 | Peak RSS                       | 457 MB              | 547 MB               |
 | RSS 60 s after the load        | 324 MB              | 291 MB               |
 
-**Bun now renders OG images with native resvg.** An earlier round on wasm had the branch's OG images 20–30% slower under load. `SvgRasterizer.native` loads `@resvg/resvg-js` with the system-font scan off (step 4) and falls back to wasm when its binary doesn't load. Node keeps wasm. Locally, a native render takes 20.6 ms at p50 against wasm's 33.5 ms.
+**Bun now renders OG images with native resvg** (superseded by step 10). An earlier round on wasm had the branch's OG images 20–30% slower under load. `SvgRasterizer.native` loads `@resvg/resvg-js` with the system-font scan off (step 4) and falls back to wasm when its binary doesn't load. Node keeps wasm. Locally, on an i7-8700K, `bun run measure`'s `/api/og` p50 end to end (HTTP included) was 20.6 ms with native resvg against 33.5 ms with wasm.
 
 The branch's remaining 4 ms per OG image is the host, not the code. main's Machine landed on a 2.5 GHz EPYC and the branch's on a 2.0 GHz one, and the gap scales with that clock. On one machine, main's render code and the branch's take 38.4 and 39.3 ms at p50. Cached clips are faster on the branch even on the slower host (2.9 against 7.1 ms inside the server).
 
 The branch's peak RSS at concurrency 4 was 90 MB (20%) higher in this round, and its Machine's total memory peaked 50 MB higher in an earlier one. Both stay under 60% of the Machine's 1 GB, and the branch settles lower afterwards. Peaks under concurrent load depend on when the garbage collector runs; locally (step 7) the branch's peak was within 4% of the Astro baseline's.
 
 **Sustained load throttles both.** A shared-cpu-1x Machine bursts on a balance of about 5,000 and is throttled once that runs out. Rounds of load back to back drained both balances, after which uncached p50 at concurrency 4 rose past 15 s on both apps. Comparisons only mean something when both Machines start with a similar balance (`fly_instance_cpu_balance` in Fly's Prometheus).
+
+## Step 10: Takumi for Open Graph images
+
+`/api/og` now renders with Takumi: the native `@takumi-rs/core` binding by default, and `@takumi-rs/wasm` when the native binding cannot load. Satori, `@resvg/resvg-js` and `@resvg/resvg-wasm` are gone, on Bun and Node alike.
+
+Measured on one Fly `shared-cpu-1x` Machine with 1 GB in `sjc` (AMD EPYC at 2.5 GHz), three repeats, with the renderer switched by env on the same image and the same load:
+
+| Metric                             | Takumi native | satori + native resvg |
+| :--------------------------------- | ------------: | --------------------: |
+| OG render in the server, p50 at c1 |        7.4 ms |               31.0 ms |
+| OG render in the server, p50 at c4 |       17.8 ms |               32.3 ms |
+| RSS after a mixed load             |        140 MB |                344 MB |
+| PNG for the same article           |        7.1 KB |               19.1 KB |
+
+Takumi's wasm build takes 13.6 ms p50, so it also beats satori plus native resvg and is a good fallback when the native binding is missing. On real articles the pixels differ by 0.07–1.9%, from antialiasing; Takumi also orders right-to-left words correctly where satori did not. Locally, on an i7-8700K, the same comparison picked Takumi for the same reasons.
+
+The container image is 3.7 MB smaller with only Takumi than with satori and both resvg builds, even though it now carries Takumi's native binding and its wasm.

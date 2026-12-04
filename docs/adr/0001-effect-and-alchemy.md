@@ -53,7 +53,7 @@ Two options were weighed.
 - One runtime owns the request from socket to response. Tracing, the wide event, typed errors and mapping them to statuses happen in one place, as router middleware.
 - `HttpApi` gives schema-validated endpoints with an OpenAPI description at no extra cost.
 - The app becomes a single Effect program, which is what Alchemy deploys natively. It can still ship as the same Docker image.
-- It drops `astro`, `@astrojs/node` and Vite from the runtime image, and opens the door to a single `bun build --compile` executable for plain-process self-hosting (still to be verified with the native `@resvg/resvg-js`).
+- It drops `astro`, `@astrojs/node` and Vite from the runtime image, and opens the door to a single `bun build --compile` executable for plain-process self-hosting (still to be verified with Takumi's native binding).
 - The cost is porting the templates (about 1,900 lines, 760 of them the `/ui` component gallery) to a JSX-to-string renderer. Templates are markup only, and the contract suite checks their output semantically.
 
 **Decision: B.** The owner chose Effect for vertical integration and observability, and those benefits sit in the request pipeline, which option A leaves with Astro. The cost of B is mostly mechanical template porting, and the contract suite guards it.
@@ -74,17 +74,17 @@ For the views:
 
 Services are written with `Context.Service`, one Layer per concern:
 
-| Service        | Responsibility                                                                                                                       | Layers                                                                                             |
-| :------------- | :----------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------- |
-| `AppConfig`    | Today's env var names, read through `Config`. `AI_API_KEY` is `Config.Redacted`                                                      | env                                                                                                |
-| `WideEvent`    | Per-request event: `annotate(facet, fields)`, phase timings, the JSON line                                                           | stdout JSON / pretty                                                                               |
-| `Database`     | `SqlClient` from `effect/sql`, plus a migrator for `src/db/migrations`                                                               | `Libsql` (default: the local `DB_PATH` file, or Turso), `D1` (Workers only)                        |
-| `ArticleStore` | get, insert, `addSummary`, count, recent, dump                                                                                       | SQL implementation over `Database`                                                                 |
-| `PublicFetch`  | SSRF-guarded fetch through `HttpClient` that checks each redirect hop. DNS resolution is its own small service, so tests can stub it | live                                                                                               |
-| `Clipper`      | Download with size and time limits, then defuddle/linkedom extraction                                                                | live                                                                                               |
-| `Markdown`     | turndown conversion                                                                                                                  | live                                                                                               |
-| `Summarizer`   | OpenRouter-compatible completion through `HttpClient`, then sanitizing                                                               | live, or disabled when there is no key                                                             |
-| `OgImage`      | satori and resvg rendering, with fonts bundled in the repo instead of fetched from jsDelivr                                          | `@resvg/resvg-wasm` if its measured speed and memory are acceptable, else native `@resvg/resvg-js` |
+| Service        | Responsibility                                                                                                                       | Layers                                                                                          |
+| :------------- | :----------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
+| `AppConfig`    | Today's env var names, read through `Config`. `AI_API_KEY` is `Config.Redacted`                                                      | env                                                                                             |
+| `WideEvent`    | Per-request event: `annotate(facet, fields)`, phase timings, the JSON line                                                           | stdout JSON / pretty                                                                            |
+| `Database`     | `SqlClient` from `effect/sql`, plus a migrator for `src/db/migrations`                                                               | `Libsql` (default: the local `DB_PATH` file, or Turso), `D1` (Workers only)                     |
+| `ArticleStore` | get, insert, `addSummary`, count, recent, dump                                                                                       | SQL implementation over `Database`                                                              |
+| `PublicFetch`  | SSRF-guarded fetch through `HttpClient` that checks each redirect hop. DNS resolution is its own small service, so tests can stub it | live                                                                                            |
+| `Clipper`      | Download with size and time limits, then defuddle/linkedom extraction                                                                | live                                                                                            |
+| `Markdown`     | turndown conversion                                                                                                                  | live                                                                                            |
+| `Summarizer`   | OpenRouter-compatible completion through `HttpClient`, then sanitizing                                                               | live, or disabled when there is no key                                                          |
+| `OgImage`      | Takumi rendering, with fonts bundled in the repo instead of fetched from jsDelivr                                                    | native `@takumi-rs/core`, falling back to `@takumi-rs/wasm` when the native binding cannot load |
 
 Errors become `Schema.TaggedError`s. Their `_tag` keeps today's names (`UpstreamHttpError`, `NonPublicUrlError` and so on), because those names are logged as `error.type` and pinned by the contract suite. Error-to-status mapping (422/502/504/500) lives in one function.
 
@@ -157,7 +157,7 @@ Until Astro is removed, its Node adapter is the server, and app code is runtime-
 
 The contract suite gains a `node` target: the same build, run with `node` instead of `bun`. It is required from step 2 on, alongside `process` (Bun) and `container`.
 
-`OgImage` moves to `@resvg/resvg-wasm` if `bun run measure` shows its render time and memory are acceptable against the native `@resvg/resvg-js` baseline. The comparison is recorded in `docs/metrics.md`, and the native Layer stays available if wasm loses.
+`OgImage` moves to Takumi, with its native binding as the default and its wasm build as the fallback when the binding cannot load. The comparison is recorded in `docs/metrics.md`.
 
 **Container runtime.** The image runs whichever runtime `bun run measure` shows is better on idle RSS, peak RSS under clipping, and startup time, measured as Fly runs it. The first comparison is at step 2, when both runtimes can run the app; it is repeated at step 7, and the result is recorded in `docs/metrics.md`. The 1 GB Fly VM makes peak RSS the deciding number.
 
@@ -178,7 +178,7 @@ Each step is its own set of small commits. Each commit that changes internals ke
 3. **Fetching and clipping.** Make `PublicFetch` (`HttpClient`), `Clipper` and `Markdown` Effect services with tagged errors, and add a single function that maps errors to statuses.
 4. **Summaries and OG images.**
    - Make `Summarizer` (`HttpClient`) an Effect service.
-   - Make `OgImage` an Effect service with bundled fonts, and decide wasm or native resvg by measurement.
+   - Make `OgImage` an Effect service with bundled fonts, and decide native or wasm Takumi by measurement.
 5. **Effect router inside Astro.**
    - Add `HttpRouter`, plus `WideEvent` as router middleware with request spans and optional OTLP.
    - Move `/api/*` onto the router. Astro middleware forwards those routes, and the old `AsyncLocalStorage` telemetry is kept only for the routes still in Astro.
@@ -210,6 +210,6 @@ Answered by the PM on behalf of the owner when the ADR was accepted.
 3. **`/api/db-dump`.** Kept on every backend. Non-file backends produce a SQLite snapshot, so users see the same behavior.
 4. **OG fonts.** Bundled in the repo, not fetched from a CDN.
 5. **Alchemy state in CI.** Answered by the owner: the `fly` stage uses `Cloudflare.state()`, the existing account-wide store shared by the owner's other Alchemy v2 stacks, and yazzy bootstraps or creates nothing. CI sets `CI: true` and takes `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `FLY_API_TOKEN` from GitHub secrets, then runs `alchemy deploy --stage fly --yes`. `selfhost` keeps `Alchemy.localState()`.
-6. **Cloudflare.** Not a goal for now. `Database` and `OgImage` stay swappable Layers, and no work goes into Workers. Runtime-neutral app code (section 6) and a wasm resvg keep Workers within reach, but don't build for them.
+6. **Cloudflare.** Not a goal for now. `Database` and `OgImage` stay swappable Layers, and no work goes into Workers. Runtime-neutral app code (section 6) and a wasm renderer keep Workers within reach, but don't build for them.
 7. **Templates.** `hono/jsx`, because it escapes by default.
 8. **Docker provider on podman.** Verified in step 8, with `@alchemy.run/docker` 2.0.0-beta.88 and Podman 6.1.4. With `DOCKER_BIN=podman` the provider builds the image and runs the container, but it cannot create a `Docker.Volume`: it runs `volume create --name <name>`, and Podman takes the name only as an argument. The `docker` CLI against Podman's API socket fails earlier, because the provider builds with `buildx`, which needs BuildKit in the daemon. So `selfhost` bind-mounts a host directory at `/data` instead. That also keeps the SQLite file where a self-hoster can back it up, and `alchemy destroy` can't delete it. On a machine with no containers `policy.json` (a fresh Nix or CI machine), Podman refuses to build until `CONTAINERS_POLICY_JSON` points at one. Deployed this way, the stage passes all 82 contract tests with `CONTRACT_TARGET=url`.
