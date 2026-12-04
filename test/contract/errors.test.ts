@@ -427,34 +427,40 @@ describe("clip failures", () => {
 		expect(await articleCount()).toBe(before);
 	}, 30_000);
 
-	test("rejects an oversized chunked response", async () => {
-		const streamedResponse = await fetch(
-			app.fixtures.url(route("too-large-stream")),
-		);
-		expect(streamedResponse.headers.get("content-length")).toBeNull();
-		await streamedResponse.arrayBuffer();
+	testWhen(
+		app.fixtures.onLoopback,
+		"rejects an oversized chunked response",
+		"a public tunnel throttles the chunked body so the clip times out before the limit",
+		async () => {
+			const streamedResponse = await fetch(
+				app.fixtures.url(route("too-large-stream")),
+			);
+			expect(streamedResponse.headers.get("content-length")).toBeNull();
+			await streamedResponse.arrayBuffer();
 
-		const routes = [route("too-large-stream")];
-		const before = await articleCount();
-		const hitsBefore = fixtureHits(routes);
+			const routes = [route("too-large-stream")];
+			const before = await articleCount();
+			const hitsBefore = fixtureHits(routes);
 
-		const first = await hit(clipPath("too-large-stream"));
-		expectFailurePage(first.exchange, 422, [
-			`sent more than ${LIMITS.maxHtmlBytes} bytes`,
-		]);
-		expectFailureEvent(first.event, 422, "warn", "ResponseTooLargeError");
-		if (first.event) {
-			expect(first.event["clip.content_length"]).toBeUndefined();
-		}
-		expect(await articleCount()).toBe(before);
+			const first = await hit(clipPath("too-large-stream"));
+			expectFailurePage(first.exchange, 422, [
+				`sent more than ${LIMITS.maxHtmlBytes} bytes`,
+			]);
+			expectFailureEvent(first.event, 422, "warn", "ResponseTooLargeError");
+			if (first.event) {
+				expect(first.event["clip.content_length"]).toBeUndefined();
+			}
+			expect(await articleCount()).toBe(before);
 
-		const hitsAfterFirst = fixtureHits(routes);
-		expect(hitsAfterFirst - hitsBefore).toBe(1);
-		const retry = await hit(clipPath("too-large-stream"));
-		expectFailurePage(retry.exchange, 422, ["sent more than"]);
-		expect(fixtureHits(routes) - hitsAfterFirst).toBe(1);
-		expect(await articleCount()).toBe(before);
-	}, 30_000);
+			const hitsAfterFirst = fixtureHits(routes);
+			expect(hitsAfterFirst - hitsBefore).toBe(1);
+			const retry = await hit(clipPath("too-large-stream"));
+			expectFailurePage(retry.exchange, 422, ["sent more than"]);
+			expect(fixtureHits(routes) - hitsAfterFirst).toBe(1);
+			expect(await articleCount()).toBe(before);
+		},
+		30_000,
+	);
 
 	test("rejects a response with no content type", async () => {
 		const untitled = await fetch(app.fixtures.url(route("no-content-type")));
