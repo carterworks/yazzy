@@ -6,6 +6,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	statSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,9 +26,11 @@ import { FixtureServer } from "./fixtures";
  *   runs that image instead.
  * - `url`: an app already running at CONTRACT_BASE_URL, started with the env
  *   from `appEnv()` and CONTRACT_FIXTURE_PORT fixed. Log assertions need
- *   CONTRACT_LOG_FILE (its stdout) and database ones CONTRACT_DB_PATH; tests
- *   that need what isn't given are skipped. CONTRACT_LEGACY_DB=1 says the
- *   app's database started as a copy of `legacy.sqlite3`. For a remote app,
+ *   CONTRACT_LOG_FILE (its stdout; only lines appended after the suite starts
+ *   count, so a long-lived or replayed log is fine) and database ones
+ *   CONTRACT_DB_PATH; tests that need what isn't given are skipped.
+ *   CONTRACT_LEGACY_DB=1 says the app's database started as a copy of
+ *   `legacy.sqlite3`. For a remote app,
  *   CONTRACT_FIXTURE_ORIGIN is the tunnel to the fixtures; tests that make the
  *   app fetch this machine's 127.0.0.1 then skip, because a remote app can't
  *   reach it (and production refuses private hosts). CONTRACT_CLIP_TIMEOUT_MS
@@ -147,7 +150,11 @@ class LogSink {
 	}
 
 	tail(path: string): () => void {
-		let offset = 0;
+		// The file is the operator's long-lived stdout, which can hold events
+		// from earlier runs (and is replayed when a log shipper restarts), while
+		// tests pin exact request ids. Only lines appended after the suite starts
+		// belong to this run.
+		let offset = existsSync(path) ? statSync(path).size : 0;
 		const timer = setInterval(() => {
 			if (!existsSync(path)) return;
 			const content = readFileSync(path);
