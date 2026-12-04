@@ -1,6 +1,6 @@
 # 1. Move yazzy to Effect, and its infrastructure to Alchemy
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-04
 
 ## Context
@@ -146,13 +146,15 @@ Each step is its own PR. Each one keeps `bun test`, `bun run check`, `test:contr
 - Effect 4.2 is two days old, and Alchemy 2 is in beta. Exact versions are pinned, and Alchemy stays out of the runtime, so a breaking beta change affects deploys only.
 - `CLIP_ALLOW_PRIVATE_HOSTS` is a test-only escape hatch. The contract suite depends on it, and the migrated app must keep it.
 
-## Open questions
+## Resolved questions
 
-1. **Beta tolerance.** Do we accept Alchemy 2.0 beta for production deploys, or only for the `selfhost` stage until 2.0 is stable?
-2. **Drizzle.** Do we drop `drizzle-orm` at runtime for `effect/sql`, as recommended, or upgrade to drizzle 1.0 RC to use `@alchemy.run/drizzle`?
-3. **`/api/db-dump` on Turso/D1.** Do we keep it, by generating a SQLite snapshot, or make it file-backend-only?
-4. **OG fonts.** `/api/og` fetches fonts from cdn.jsdelivr.net on first use, so it fails offline. Can we bundle them (the OFL licence allows it)?
-5. **Alchemy state in CI.** `localState()` doesn't persist between CI runners. Which store should the `fly` stage use: `Cloudflare.state()` (needs a Cloudflare account) or another remote store?
-6. **Cloudflare.** Is it a real goal? It means wasm resvg, no Bun APIs, and either Containers or a full Workers port.
-7. **Templating.** Should we use `hono/jsx` (escapes by default and renders async components to strings) or `@kitajs/html` (faster, but escaping is opt-in)?
-8. **Docker provider on podman.** We need to verify that `@alchemy.run/docker` works against podman's Docker-compatible socket on the owner's machine.
+Answered by the PM on behalf of the owner when the ADR was accepted.
+
+1. **Alchemy beta.** Accepted for the `fly` stage, with exact version pins, but only after a shadow deploy passes the contract suite.
+2. **Drizzle.** Move the queries to `effect/sql` and drop `drizzle-orm` at runtime. `drizzle-kit` keeps generating migrations.
+3. **`/api/db-dump`.** Kept on every backend. Non-file backends produce a SQLite snapshot, so users see the same behavior.
+4. **OG fonts.** Bundled in the repo, not fetched from a CDN.
+5. **Alchemy state in CI.** Deferred to step 9, pending the owner's answer.
+6. **Cloudflare.** Not a goal for now. `Database` and `OgImage` stay swappable Layers, but no work goes into Workers or wasm.
+7. **Templates.** `hono/jsx`, because it escapes by default.
+8. **Docker provider on podman.** Verified in step 8.
