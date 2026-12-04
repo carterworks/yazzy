@@ -67,7 +67,7 @@ podman build -t yazzy .
 podman run -p 4321:4321 -v yazzy-data:/data -e DB_PATH=/data/articles.sqlite3 yazzy
 ```
 
-`HOST` (default `0.0.0.0`) and `PORT` (default `4321`) pick where it listens. An existing database from an older release is upgraded in place on startup. Set `AI_API_KEY` to turn on summaries and `BASE_URL` if links should use a different public origin than the request's.
+`HOST` (default `::`, every IPv4 and IPv6 address) and `PORT` (default `4321`) pick where it listens. An existing database from an older release is upgraded in place on startup. Set `AI_API_KEY` to turn on summaries and `BASE_URL` if links should use a different public origin than the request's.
 
 Or let [Alchemy](https://alchemy.run) build and run that container. `alchemy.run.ts` keeps the database in `./data` on the host and its own state in `.alchemy/`:
 

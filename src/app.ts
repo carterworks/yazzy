@@ -6,10 +6,10 @@ import { HttpApp } from "./http/HttpApp";
 import { StaticFiles } from "./http/StaticFiles";
 import { log } from "./services/telemetry";
 
-/** Where to listen: PORT and HOST, defaulting to every interface on 4321. */
+/** Where to listen: PORT and HOST, defaulting to every IPv4 and IPv6 address on 4321. */
 export const listenOn = Config.all({
 	port: Config.Port("PORT").pipe(Config.withDefault(4321)),
-	host: Config.String("HOST").pipe(Config.withDefault("0.0.0.0")),
+	host: Config.String("HOST").pipe(Config.withDefault("::")),
 });
 
 const LogListening = Layer.effectDiscard(

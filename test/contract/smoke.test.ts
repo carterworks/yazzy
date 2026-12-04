@@ -24,3 +24,21 @@ describe("the harness", () => {
 		},
 	);
 });
+
+describe("the image", () => {
+	test.if(app.target === "container")(
+		"answers on both IPv4 and IPv6 loopback by default",
+		async () => {
+			const { port } = new URL(app.baseUrl);
+			const answers = await Promise.all(
+				["127.0.0.1", "[::1]"].map((host) =>
+					fetch(`http://${host}:${port}/api/article-count`).then(
+						(response) => `${host} ${response.status}`,
+						(error: unknown) => `${host} ${String(error)}`,
+					),
+				),
+			);
+			expect(answers).toEqual(["127.0.0.1 200", "[::1] 200"]);
+		},
+	);
+});

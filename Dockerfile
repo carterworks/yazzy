@@ -28,7 +28,7 @@ COPY --link patches ./patches
 RUN bun install --frozen-lockfile --production
 
 FROM base
-ARG HOST=0.0.0.0
+ARG HOST=::
 ARG PORT=4321
 
 COPY --from=build /app/dist /app/dist

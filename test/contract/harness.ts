@@ -405,7 +405,13 @@ async function startContainer(app: ContractApp, workDir: string) {
 	seedLegacyDatabase(app);
 	const name = `yazzy-contract-${process.pid}`;
 	const port = freePort();
-	const env = appEnv(app.fixtures.origin, "/data/articles.sqlite3", port);
+	const env: Record<string, string> = appEnv(
+		app.fixtures.origin,
+		"/data/articles.sqlite3",
+		port,
+	);
+	// The image's own HOST is what self-hosters get, so the container keeps it.
+	delete env["HOST"];
 	const child = Bun.spawn(
 		[
 			"podman",
