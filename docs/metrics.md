@@ -101,3 +101,31 @@ Same machine and settings as step 2, medians of three runs. Bun ran `bun --smol 
 Against step 2 on Bun, peak RSS fell from 319 MB to 285 MB and settled RSS from 181 MB to 144 MB, below the Astro baseline's 172 MB. Idle RSS rose from 92 MB to 107 MB. Every service is built before the first answer, and since step 2 they include step 4's wasm renderer and its fonts, which added 9 MB of idle RSS when step 4 measured them. Startup to first answer, which always included opening the database, went from 412 ms to 383 ms.
 
 The image built from the `Dockerfile` went from 696 MB (commit c3c77fc, the last with Astro) to 397 MB: it no longer installs build tools, and it carries production dependencies only. Each server bundle in `dist/` is about 160 KB.
+
+## Step 9: on Fly, against main
+
+Two temporary apps ran side by side on shared-cpu-1x Machines with 1 GB in `sjc`: main's image (Astro, commit 719a486) and this branch's `fly` stage. Both clipped the same 60 random Wikipedia articles per run, uncached and then cached, then rendered 60 OG images, at the same time, from one client. Each Machine had a full CPU burst balance at the start. Memory is the bun process's RSS, sampled every second inside the Machine.
+
+| Concurrency 1      | main           | branch         |
+| :----------------- | :------------- | :------------- |
+| Uncached p50 / p95 | 529 / 2,123 ms | 503 / 1,230 ms |
+| Cached p50 / p95   | 38 / 99 ms     | 34 / 67 ms     |
+| OG p50 / p95       | 67 / 117 ms    | 67 / 108 ms    |
+| Peak RSS           | 354 MB         | 350 MB         |
+
+| Concurrency 4                  | main                | branch               |
+| :----------------------------- | :------------------ | :------------------- |
+| Uncached p50 / p95             | 1,260 / 3,168 ms    | 1,072 / 2,832 ms     |
+| Cached p50 / p95, 4 runs       | 48–51 / 117–151 ms  | 35–47 / 89–196 ms    |
+| OG p50 / p95, 6 runs           | 98–117 / 139–184 ms | 112–130 / 171–208 ms |
+| OG time inside the server, p50 | 22.3 ms             | 26.5 ms              |
+| Peak RSS                       | 457 MB              | 547 MB               |
+| RSS 60 s after the load        | 324 MB              | 291 MB               |
+
+**Bun now renders OG images with native resvg.** An earlier round on wasm had the branch's OG images 20–30% slower under load. `SvgRasterizer.native` loads `@resvg/resvg-js` with the system-font scan off (step 4) and falls back to wasm when its binary doesn't load. Node keeps wasm. Locally, a native render takes 20.6 ms at p50 against wasm's 33.5 ms.
+
+The branch's remaining 4 ms per OG image is the host, not the code. main's Machine landed on a 2.5 GHz EPYC and the branch's on a 2.0 GHz one, and the gap scales with that clock. On one machine, main's render code and the branch's take 38.4 and 39.3 ms at p50. Cached clips are faster on the branch even on the slower host (2.9 against 7.1 ms inside the server).
+
+The branch's peak RSS at concurrency 4 was 90 MB (20%) higher in this round, and its Machine's total memory peaked 50 MB higher in an earlier one. Both stay under 60% of the Machine's 1 GB, and the branch settles lower afterwards. Peaks under concurrent load depend on when the garbage collector runs; locally (step 7) the branch's peak was within 4% of the Astro baseline's.
+
+**Sustained load throttles both.** A shared-cpu-1x Machine bursts on a balance of about 5,000 and is throttled once that runs out. Rounds of load back to back drained both balances, after which uncached p50 at concurrency 4 rose past 15 s on both apps. Comparisons only mean something when both Machines start with a similar balance (`fly_instance_cpu_balance` in Fly's Prometheus).

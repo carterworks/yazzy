@@ -1,6 +1,7 @@
 import { Resvg, initWasm } from "@resvg/resvg-wasm";
 import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect";
 import satori from "satori";
+import { log } from "./telemetry";
 
 /** The fonts satori needs, committed with their licenses and copied into the image. */
 export const OG_FONTS_DIR = "src/assets/fonts";
@@ -247,6 +248,81 @@ const loadResvg = Effect.gen(function* () {
 	});
 });
 
+/** Turns satori's SVG into a 1200 px wide PNG. */
+export class SvgRasterizer extends Context.Service<
+	SvgRasterizer,
+	{
+		readonly toPng: (
+			svg: string,
+			background: string,
+		) => Uint8Array<ArrayBuffer>;
+	}
+>()("yazzy/SvgRasterizer") {
+	/** resvg compiled to wasm: runs on any runtime, without a platform binary. */
+	static readonly wasm = Layer.effect(
+		SvgRasterizer,
+		Effect.as(
+			loadResvg,
+			SvgRasterizer.of({
+				toPng: (svg, background) =>
+					new Uint8Array(
+						new Resvg(svg, {
+							background,
+							fitTo: { mode: "width", value: 1200 },
+						})
+							.render()
+							.asPng(),
+					),
+			}),
+		),
+	);
+
+	/**
+	 * resvg's native binding. On a shared Fly CPU wasm made OG images 20-30%
+	 * slower. Imported on demand, so a platform without the binary can fall
+	 * back to wasm.
+	 */
+	static readonly native = Layer.effect(
+		SvgRasterizer,
+		Effect.tryPromise({
+			try: async () => {
+				const { Resvg: NativeResvg } = await import("@resvg/resvg-js");
+				// Satori already turns text into paths. Scanning system fonts
+				// would cost seconds per image and change nothing.
+				const font = { loadSystemFonts: false };
+				new NativeResvg("<svg xmlns='http://www.w3.org/2000/svg'/>", { font });
+				return SvgRasterizer.of({
+					toPng: (svg, background) =>
+						new Uint8Array(
+							new NativeResvg(svg, {
+								background,
+								font,
+								fitTo: { mode: "width", value: 1200 },
+							})
+								.render()
+								.asPng(),
+						),
+				});
+			},
+			catch: (cause) =>
+				new OgImageError({
+					message: "Could not load resvg's native binding",
+					cause,
+				}),
+		}),
+	);
+
+	/** Native where its binary loads, wasm otherwise. */
+	static readonly nativeOrWasm = SvgRasterizer.native.pipe(
+		Layer.catchTag("OgImageError", (error) => {
+			log.warn("Rendering OG images with wasm resvg", {
+				"error.message": error.message,
+			});
+			return SvgRasterizer.wasm;
+		}),
+	);
+}
+
 /** Renders the Open Graph image without touching the network. */
 export class OgImage extends Context.Service<
 	OgImage,
@@ -259,9 +335,8 @@ export class OgImage extends Context.Service<
 	static readonly layer = Layer.effect(
 		OgImage,
 		Effect.gen(function* () {
-			const [fonts] = yield* Effect.all([loadFonts, loadResvg], {
-				concurrency: 2,
-			});
+			const fonts = yield* loadFonts;
+			const rasterizer = yield* SvgRasterizer;
 
 			const render = Effect.fn("OgImage.render")(function* (
 				options: OgImageOptions,
@@ -303,16 +378,7 @@ export class OgImage extends Context.Service<
 				});
 
 				return yield* Effect.try({
-					try: () => {
-						const resvg = new Resvg(svg, {
-							background: c.bg,
-							fitTo: {
-								mode: "width",
-								value: 1200,
-							},
-						});
-						return new Uint8Array(resvg.render().asPng());
-					},
+					try: () => rasterizer.toPng(svg, c.bg),
 					catch: (cause) =>
 						new OgImageError({
 							message: "Could not render the OG image to PNG",

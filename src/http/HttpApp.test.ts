@@ -12,12 +12,14 @@ import { ConfigProvider, Layer, Tracer } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import { version } from "../../package.json" with { type: "json" };
 import { AppLayer } from "../app/AppLayer";
+import { SvgRasterizer } from "../services/og-image";
 import { HttpApp } from "./HttpApp";
 
 const webHandler = <A>(extra: Layer.Layer<A> = Layer.empty as Layer.Layer<A>) =>
 	HttpRouter.toWebHandler(
 		HttpApp.pipe(
 			Layer.provideMerge(AppLayer),
+			Layer.provideMerge(SvgRasterizer.wasm),
 			Layer.provideMerge(
 				Layer.mergeAll(BunHttpServer.layerHttpServices, BunDns.layer),
 			),

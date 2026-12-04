@@ -1,13 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { Effect, Layer } from "effect";
-import { OgImage } from "./og-image";
+import { OgImage, SvgRasterizer } from "./og-image";
 
-const layer = OgImage.layer.pipe(
-	Layer.provideMerge(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)),
-);
+const platform = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
 
-const render = (
+const layers = {
+	wasm: OgImage.layer.pipe(
+		Layer.provide(SvgRasterizer.wasm),
+		Layer.provideMerge(platform),
+	),
+	native: OgImage.layer.pipe(
+		Layer.provide(SvgRasterizer.native),
+		Layer.provideMerge(platform),
+	),
+};
+
+const renderWith = (
+	layer: (typeof layers)[keyof typeof layers],
 	theme: string,
 	options: { author?: string | null; published?: string | null } = {},
 ) =>
@@ -33,7 +43,12 @@ function pngSize(png: Uint8Array): { width: number; height: number } {
 
 const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
-describe("OgImage", () => {
+describe.each(["wasm", "native"] as const)("OgImage with %s resvg", (kind) => {
+	const render = (
+		theme: string,
+		options: { author?: string | null; published?: string | null } = {},
+	) => renderWith(layers[kind], theme, options);
+
 	test("renders a light 1200x630 PNG", async () => {
 		const png = await render("light");
 		expect(Array.from(png.slice(0, 8))).toEqual(signature);
