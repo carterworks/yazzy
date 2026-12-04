@@ -33,11 +33,11 @@ export const ROOT = resolve(import.meta.dir, "../..");
 export const SECRET_KEY = "sk-contract-must-never-be-logged";
 export const LIMITS = { maxHtmlBytes: 65_536, timeoutMs: 1_000 } as const;
 
-export function appEnv(fixtureOrigin: string, dbPath: string) {
+export function appEnv(fixtureOrigin: string, dbPath: string, port: number) {
 	return {
 		NODE_ENV: "production",
 		HOST: "127.0.0.1",
-		PORT: "0",
+		PORT: String(port),
 		DB_PATH: dbPath,
 		AI_API_KEY: SECRET_KEY,
 		AI_ENDPOINT: `${fixtureOrigin}/ai/v1`,
@@ -68,7 +68,7 @@ class LogSink {
 				const parsed = JSON.parse(line);
 				if (parsed && typeof parsed === "object") this.lines.push(parsed);
 			} catch {
-				// Astro's startup banner and podman's own output are plain text.
+				// Startup banners and podman's own output are plain text.
 			}
 			newline = this.#buffered.indexOf("\n");
 		}
@@ -166,18 +166,19 @@ export class ContractApp {
 		this.onStop(this.#logs.tail(path));
 	}
 
-	async waitForListening(ms: number): Promise<string> {
-		return waitFor(
-			() => {
-				for (const line of this.#logs.raw) {
-					const match = line.match(/Server listening on (http:\/\/[\d.]+:\d+)/);
-					if (match?.[1]) return match[1];
-				}
-				return undefined;
-			},
-			"the server to listen",
-			ms,
-			() => this.output,
+	async waitUntilServing(baseUrl: string, ms: number): Promise<void> {
+		const deadline = Date.now() + ms;
+		while (Date.now() < deadline) {
+			try {
+				await fetch(`${baseUrl}/`, { redirect: "manual" });
+				this.baseUrl = baseUrl;
+				return;
+			} catch {
+				await Bun.sleep(50);
+			}
+		}
+		throw new Error(
+			`Timed out waiting for ${baseUrl} to serve\n${this.output}`,
 		);
 	}
 
@@ -241,6 +242,20 @@ function run(cmd: string[], what: string): void {
 	}
 }
 
+// Readiness is detected over HTTP rather than from a startup banner, so the
+// port is chosen here. Another process could take it in between; unlikely.
+function freePort(): number {
+	const probe = Bun.serve({
+		port: 0,
+		hostname: "127.0.0.1",
+		fetch: () => new Response(),
+	});
+	const { port } = probe;
+	probe.stop(true);
+	if (port === undefined) throw new Error("Could not find a free port");
+	return port;
+}
+
 function hostEnv() {
 	return { PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "" };
 }
@@ -250,6 +265,7 @@ async function startProcess(app: ContractApp, workDir: string) {
 		run(["bun", "run", "build"], "Build");
 	}
 	app.dbPath = join(workDir, "articles.sqlite3");
+	const port = freePort();
 	const child: Subprocess<"ignore", "pipe", "pipe"> = Bun.spawn(
 		["bun", "run", "dist/server/entry.mjs"],
 		{
@@ -257,13 +273,16 @@ async function startProcess(app: ContractApp, workDir: string) {
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "pipe",
-			env: { ...hostEnv(), ...appEnv(app.fixtures.origin, app.dbPath) },
+			env: {
+				...hostEnv(),
+				...appEnv(app.fixtures.origin, app.dbPath, port),
+			},
 		},
 	);
 	app.onStop(() => child.kill());
 	app.collect(child.stdout);
 	app.collect(child.stderr);
-	app.baseUrl = await app.waitForListening(15_000);
+	await app.waitUntilServing(`http://127.0.0.1:${port}`, 15_000);
 }
 
 // Without a containers policy (a fresh Nix or CI machine), podman refuses to
@@ -294,7 +313,8 @@ async function startContainer(app: ContractApp, workDir: string) {
 	mkdirSync(dataDir);
 	app.dbPath = join(dataDir, "articles.sqlite3");
 	const name = `yazzy-contract-${process.pid}`;
-	const env = appEnv(app.fixtures.origin, "/data/articles.sqlite3");
+	const port = freePort();
+	const env = appEnv(app.fixtures.origin, "/data/articles.sqlite3", port);
 	const child = Bun.spawn(
 		[
 			"podman",
@@ -321,7 +341,7 @@ async function startContainer(app: ContractApp, workDir: string) {
 	});
 	app.collect(child.stdout);
 	app.collect(child.stderr);
-	app.baseUrl = await app.waitForListening(60_000);
+	await app.waitUntilServing(`http://127.0.0.1:${port}`, 60_000);
 }
 
 function startUrl(app: ContractApp) {
