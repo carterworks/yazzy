@@ -1,9 +1,10 @@
 import { Resvg, initWasm } from "@resvg/resvg-wasm";
+import type { Font as TakumiFont, Node as TakumiNode } from "@takumi-rs/core";
 import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect";
 import satori from "satori";
 import { log } from "./telemetry";
 
-/** The fonts satori needs, committed with their licenses and copied into the image. */
+/** The fonts satori and Takumi need, committed with their licenses and copied into the image. */
 export const OG_FONTS_DIR = "src/assets/fonts";
 
 export class OgImageError extends Schema.TaggedError<OgImageError>()(
@@ -179,6 +180,50 @@ export function createOgElement(
 	};
 }
 
+const encoder = new TextEncoder();
+
+function svgToTakumiImage(node: SatoriElement): TakumiNode {
+	const { width, height, viewBox, children } = node.props;
+	const paths = Array.isArray(children) ? children : [children];
+	const markup = paths
+		.map(
+			(path: SatoriElement) =>
+				`<path fill="${path.props.fill}" d="${path.props.d}"/>`,
+		)
+		.join("");
+	return {
+		type: "image",
+		src: encoder.encode(
+			`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${viewBox}">${markup}</svg>`,
+		),
+		style: { width: Number(width), height: Number(height) },
+	};
+}
+
+/** The same element tree satori gets, in Takumi's node shape. */
+export function createTakumiElement(element: SatoriElement): TakumiNode {
+	if (typeof element === "string") return { type: "text", text: element };
+	if (element.type === "svg") return svgToTakumiImage(element);
+
+	const children: TakumiNode[] = (
+		Array.isArray(element.props.children)
+			? element.props.children
+			: [element.props.children]
+	).map(createTakumiElement);
+
+	if (children.length === 1 && children[0]?.type === "text") {
+		return {
+			...children[0],
+			style: { ...children[0].style, ...element.props.style },
+		};
+	}
+	return {
+		type: "container",
+		style: element.props.style,
+		children,
+	};
+}
+
 /** satori wants an ArrayBuffer; Effect's FileSystem gives a Uint8Array view. */
 function toArrayBuffer(data: Uint8Array): ArrayBuffer {
 	return data.buffer.slice(
@@ -208,6 +253,11 @@ const loadFonts = Effect.gen(function* () {
 		inter: toArrayBuffer(inter),
 		sourceSerif: toArrayBuffer(sourceSerif),
 	};
+});
+
+const optionsFor = (options: OgImageOptions) => ({
+	c: options.theme === "dark" ? colors.dark : colors.light,
+	title: truncateText(options.title || "Untitled", 100),
 });
 
 // initWasm may run only once per process, and tests build the layer repeatedly.
@@ -323,17 +373,142 @@ export class SvgRasterizer extends Context.Service<
 	);
 }
 
-/** Renders the Open Graph image without touching the network. */
-export class OgImage extends Context.Service<
-	OgImage,
-	{
-		readonly render: (
-			options: OgImageOptions,
-		) => Effect.Effect<Uint8Array<ArrayBuffer>, OgImageError>;
-	}
->()("yazzy/OgImage") {
-	static readonly layer = Layer.effect(
-		OgImage,
+/** The slice of Takumi's Renderer the OgImage layers use. */
+interface TakumiRenderer {
+	readonly registerFont: (font: TakumiFont) => Promise<unknown>;
+	readonly render: (
+		source: TakumiNode,
+		options: {
+			readonly width: number;
+			readonly height: number;
+			readonly format: "png";
+		},
+	) => Promise<Uint8Array>;
+}
+
+const loadNativeTakumi = Effect.tryPromise({
+	try: async () => {
+		const { Renderer } = await import("@takumi-rs/core");
+		return new Renderer() as unknown as TakumiRenderer;
+	},
+	catch: (cause) =>
+		new OgImageError({
+			message: "Could not load Takumi's native binding",
+			cause,
+		}),
+});
+
+let takumiWasmReady: Promise<unknown> | undefined;
+
+const loadWasmTakumi = Effect.gen(function* () {
+	const fs = yield* FileSystem.FileSystem;
+	const path = yield* Path.Path;
+	const wasmPath = yield* path
+		.fromFileUrl(
+			new URL(import.meta.resolve("@takumi-rs/wasm/takumi_wasm_bg.wasm")),
+		)
+		.pipe(
+			Effect.mapError(
+				(cause) =>
+					new OgImageError({
+						message: "Could not locate the Takumi wasm",
+						cause,
+					}),
+			),
+		);
+	const wasm = yield* fs.readFile(wasmPath).pipe(
+		Effect.mapError(
+			(cause) =>
+				new OgImageError({
+					message: `Could not read the Takumi wasm at ${wasmPath}`,
+					cause,
+				}),
+		),
+	);
+	return yield* Effect.tryPromise({
+		try: async () => {
+			const { default: init, Renderer } = await import("@takumi-rs/wasm");
+			await (takumiWasmReady ??= init({ module_or_path: wasm }));
+			return new Renderer() as unknown as TakumiRenderer;
+		},
+		catch: (cause) =>
+			new OgImageError({
+				message: "Could not initialise the Takumi wasm",
+				cause,
+			}),
+	});
+});
+
+type OgImageService = {
+	readonly render: (
+		options: OgImageOptions,
+	) => Effect.Effect<Uint8Array<ArrayBuffer>, OgImageError>;
+};
+
+const takumiLayer = <R>(
+	service: Context.Key<OgImage, OgImageService>,
+	loadRenderer: Effect.Effect<TakumiRenderer, OgImageError, R>,
+) =>
+	Layer.effect(
+		service,
+		Effect.gen(function* () {
+			const fonts = yield* loadFonts;
+			const renderer = yield* loadRenderer;
+			yield* Effect.tryPromise({
+				try: () =>
+					Promise.all([
+						renderer.registerFont({
+							name: "Inter",
+							data: fonts.inter,
+							weight: 400,
+							style: "normal",
+						}),
+						renderer.registerFont({
+							name: "Source Serif",
+							data: fonts.sourceSerif,
+							weight: 600,
+							style: "normal",
+						}),
+					]),
+				catch: (cause) =>
+					new OgImageError({
+						message: "Could not register the bundled fonts with Takumi",
+						cause,
+					}),
+			});
+
+			const render = Effect.fn("OgImage.render")(function* (
+				options: OgImageOptions,
+			) {
+				const { c, title } = optionsFor(options);
+				const node = createTakumiElement(
+					createOgElement(
+						options.hostname,
+						title,
+						options.author,
+						options.published,
+						c,
+					),
+				);
+				const png = yield* Effect.tryPromise({
+					try: () =>
+						renderer.render(node, { width: 1200, height: 630, format: "png" }),
+					catch: (cause) =>
+						new OgImageError({
+							message: "Could not render the OG image with Takumi",
+							cause,
+						}),
+				});
+				return new Uint8Array(png);
+			});
+
+			return OgImage.of({ render });
+		}),
+	);
+
+const satoriResvgLayer = (service: Context.Key<OgImage, OgImageService>) =>
+	Layer.effect(
+		service,
 		Effect.gen(function* () {
 			const fonts = yield* loadFonts;
 			const rasterizer = yield* SvgRasterizer;
@@ -341,10 +516,10 @@ export class OgImage extends Context.Service<
 			const render = Effect.fn("OgImage.render")(function* (
 				options: OgImageOptions,
 			) {
-				const c = options.theme === "dark" ? colors.dark : colors.light;
+				const { c, title } = optionsFor(options);
 				const element = createOgElement(
 					options.hostname,
-					truncateText(options.title || "Untitled", 100),
+					title,
 					options.author,
 					options.published,
 					c,
@@ -390,4 +565,14 @@ export class OgImage extends Context.Service<
 			return OgImage.of({ render });
 		}),
 	);
+
+/** Renders the Open Graph image without touching the network. */
+export class OgImage extends Context.Service<OgImage, OgImageService>()(
+	"yazzy/OgImage",
+) {
+	/** Satori for layout, resvg for pixels: the renderer the app uses by default. */
+	static readonly satoriResvg = satoriResvgLayer(this);
+	static readonly takumi = takumiLayer(this, loadNativeTakumi);
+	static readonly takumiWasm = takumiLayer(this, loadWasmTakumi);
+	static readonly layer = this.satoriResvg;
 }

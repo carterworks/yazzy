@@ -21,6 +21,8 @@
 		"@effect/sql-libsql": "4.2.0",
 		"@resvg/resvg-js": "2.6.2",
 		"@resvg/resvg-wasm": "2.6.2",
+		"@takumi-rs/core": "2.22.1",
+		"@takumi-rs/wasm": "2.22.1",
 		"defuddle": "0.19.2",
 		"effect": "4.2.0",
 		"hono": "^4.13.23",
