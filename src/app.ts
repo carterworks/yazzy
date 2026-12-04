@@ -42,7 +42,9 @@ const buildRoutes = Layer.build(Routes) as Effect.Effect<
  * yazzy served by `server`, for any runtime. Every service and route is built
  * before `server`, so the port only accepts connections once it can answer
  * them: a woken machine's first request would otherwise get the platform's
- * startup 503. It needs the platform's FileSystem, Path, HttpPlatform and Dns.
+ * startup 503. Beyond the platform's FileSystem, Path, HttpPlatform and Dns,
+ * the entrypoint provides nothing: services such as the Takumi OG renderer
+ * are built here.
  */
 export const serveOn = <E, R>(
 	server: Layer.Layer<HttpServer.HttpServer, E, R>,

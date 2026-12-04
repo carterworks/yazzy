@@ -1,6 +1,6 @@
 /**
- * Renders the same cards through every selectable OG image renderer, for
- * comparing what each one does with fonts, wrapping, truncation and themes.
+ * Renders the same cards through both Takumi backends, for comparing what
+ * native and wasm do with fonts, wrapping, truncation and themes.
  *
  *   bun scripts/og-fidelity.ts /tmp/og-fidelity
  */
@@ -8,21 +8,13 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { Effect, Layer } from "effect";
-import { OgImage, SvgRasterizer } from "../src/services/og-image";
+import { OgImage } from "../src/services/og-image";
 
 const outDir = resolve(process.argv[2] ?? "/tmp/og-fidelity");
 await mkdir(outDir, { recursive: true });
 
 const platform = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
 const layers = {
-	"satori-wasm": OgImage.satoriResvg.pipe(
-		Layer.provide(SvgRasterizer.wasm),
-		Layer.provideMerge(platform),
-	),
-	"satori-native": OgImage.satoriResvg.pipe(
-		Layer.provide(SvgRasterizer.native),
-		Layer.provideMerge(platform),
-	),
 	"takumi-native": OgImage.takumi.pipe(Layer.provideMerge(platform)),
 	"takumi-wasm": OgImage.takumiWasm.pipe(Layer.provideMerge(platform)),
 };

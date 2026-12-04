@@ -1,10 +1,8 @@
-import { Resvg, initWasm } from "@resvg/resvg-wasm";
 import type { Font as TakumiFont, Node as TakumiNode } from "@takumi-rs/core";
 import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect";
-import satori from "satori";
 import { log } from "./telemetry";
 
-/** The fonts satori and Takumi need, committed with their licenses and copied into the image. */
+/** The fonts Takumi needs, committed with their licenses and copied into the image. */
 export const OG_FONTS_DIR = "src/assets/fonts";
 
 export class OgImageError extends Schema.TaggedError<OgImageError>()(
@@ -49,8 +47,29 @@ function truncateText(text: string, maxLength: number): string {
 	return `${truncated.substring(0, lastSpace > 0 ? lastSpace : maxLength)}...`;
 }
 
-// Satori's element types are too complex to spell out here.
-type SatoriElement = any;
+type Style = NonNullable<TakumiNode["style"]>;
+
+const container = (style: Style, children: TakumiNode[]): TakumiNode => ({
+	type: "container",
+	style,
+	children,
+});
+
+const text = (content: string, style: Style): TakumiNode => ({
+	type: "text",
+	text: content,
+	style,
+});
+
+const encoder = new TextEncoder();
+
+const scissors = (fill: string): TakumiNode => ({
+	type: "image",
+	src: encoder.encode(
+		`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="16" viewBox="-10 0 2610 2048"><path fill="${fill}" d="${scissorsPath}"/></svg>`,
+	),
+	style: { width: 20, height: 16 },
+});
 
 export function createOgElement(
 	hostname: string,
@@ -58,178 +77,77 @@ export function createOgElement(
 	author: string | null,
 	published: string | null,
 	c: (typeof colors)["light"],
-): SatoriElement {
-	return {
-		type: "div",
-		props: {
-			style: {
-				height: "100%",
-				width: "100%",
-				display: "flex",
-				flexDirection: "column",
-				justifyContent: "space-between",
-				backgroundColor: c.bg,
-				padding: "60px",
-			},
-			children: [
+): TakumiNode {
+	const byline = [
+		author ? `by ${author}` : "",
+		author && published ? " · " : "",
+		published || "",
+	].join("");
+
+	return container(
+		{
+			height: "100%",
+			width: "100%",
+			display: "flex",
+			flexDirection: "column",
+			justifyContent: "space-between",
+			backgroundColor: c.bg,
+			padding: "60px",
+		},
+		[
+			container({ display: "flex", alignItems: "center" }, [
+				text(hostname, {
+					fontSize: "24px",
+					color: c.textMuted,
+					fontFamily: "Inter",
+				}),
+			]),
+			container(
 				{
-					type: "div",
-					props: {
-						style: { display: "flex", alignItems: "center" },
-						children: {
-							type: "span",
-							props: {
-								style: {
-									fontSize: "24px",
+					display: "flex",
+					flexDirection: "column",
+					gap: "20px",
+					flex: 1,
+					justifyContent: "center",
+				},
+				[
+					text(title, {
+						fontSize: "56px",
+						fontFamily: "Source Serif",
+						fontWeight: 600,
+						color: c.text,
+						lineHeight: 1.2,
+						maxWidth: "1000px",
+					}),
+					...(author || published
+						? [
+								text(byline, {
+									fontSize: "28px",
 									color: c.textMuted,
 									fontFamily: "Inter",
-								},
-								children: hostname,
-							},
-						},
-					},
-				},
+								}),
+							]
+						: []),
+				],
+			),
+			container(
 				{
-					type: "div",
-					props: {
-						style: {
-							display: "flex",
-							flexDirection: "column",
-							gap: "20px",
-							flex: 1,
-							justifyContent: "center",
-						},
-						children: [
-							{
-								type: "div",
-								props: {
-									style: {
-										fontSize: "56px",
-										fontFamily: "Source Serif",
-										fontWeight: 600,
-										color: c.text,
-										lineHeight: 1.2,
-										maxWidth: "1000px",
-									},
-									children: title,
-								},
-							},
-							...(author || published
-								? [
-										{
-											type: "div",
-											props: {
-												style: {
-													fontSize: "28px",
-													color: c.textMuted,
-													fontFamily: "Inter",
-												},
-												children: [
-													author ? `by ${author}` : "",
-													author && published ? " · " : "",
-													published || "",
-												].join(""),
-											},
-										},
-									]
-								: []),
-						],
-					},
+					display: "flex",
+					justifyContent: "flex-end",
+					alignItems: "center",
+					gap: "8px",
 				},
-				{
-					type: "div",
-					props: {
-						style: {
-							display: "flex",
-							justifyContent: "flex-end",
-							alignItems: "center",
-							gap: "8px",
-						},
-						children: [
-							{
-								type: "svg",
-								props: {
-									width: "20",
-									height: "16",
-									viewBox: "-10 0 2610 2048",
-									children: {
-										type: "path",
-										props: {
-											fill: c.textFaint,
-											d: scissorsPath,
-										},
-									},
-								},
-							},
-							{
-								type: "span",
-								props: {
-									style: {
-										fontSize: "20px",
-										color: c.textFaint,
-										fontFamily: "Inter",
-									},
-									children: "Yazzy",
-								},
-							},
-						],
-					},
-				},
-			],
-		},
-	};
-}
-
-const encoder = new TextEncoder();
-
-function svgToTakumiImage(node: SatoriElement): TakumiNode {
-	const { width, height, viewBox, children } = node.props;
-	const paths = Array.isArray(children) ? children : [children];
-	const markup = paths
-		.map(
-			(path: SatoriElement) =>
-				`<path fill="${path.props.fill}" d="${path.props.d}"/>`,
-		)
-		.join("");
-	return {
-		type: "image",
-		src: encoder.encode(
-			`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${viewBox}">${markup}</svg>`,
-		),
-		style: { width: Number(width), height: Number(height) },
-	};
-}
-
-/** The same element tree satori gets, in Takumi's node shape. */
-export function createTakumiElement(element: SatoriElement): TakumiNode {
-	if (typeof element === "string") return { type: "text", text: element };
-	if (element.type === "svg") return svgToTakumiImage(element);
-
-	const children: TakumiNode[] = (
-		Array.isArray(element.props.children)
-			? element.props.children
-			: [element.props.children]
-	).map(createTakumiElement);
-
-	if (children.length === 1 && children[0]?.type === "text") {
-		return {
-			...children[0],
-			style: { ...children[0].style, ...element.props.style },
-		};
-	}
-	return {
-		type: "container",
-		style: element.props.style,
-		children,
-	};
-}
-
-/** satori wants an ArrayBuffer; Effect's FileSystem gives a Uint8Array view. */
-function toArrayBuffer(data: Uint8Array): ArrayBuffer {
-	return data.buffer.slice(
-		data.byteOffset,
-		data.byteOffset + data.byteLength,
-	) as ArrayBuffer;
+				[
+					scissors(c.textFaint),
+					text("Yazzy", {
+						fontSize: "20px",
+						color: c.textFaint,
+						fontFamily: "Inter",
+					}),
+				],
+			),
+		],
+	);
 }
 
 const loadFonts = Effect.gen(function* () {
@@ -249,129 +167,13 @@ const loadFonts = Effect.gen(function* () {
 		read("inter-latin-400-normal.ttf"),
 		read("noto-serif-latin-600-normal.ttf"),
 	]);
-	return {
-		inter: toArrayBuffer(inter),
-		sourceSerif: toArrayBuffer(sourceSerif),
-	};
+	return { inter, sourceSerif };
 });
 
 const optionsFor = (options: OgImageOptions) => ({
 	c: options.theme === "dark" ? colors.dark : colors.light,
 	title: truncateText(options.title || "Untitled", 100),
 });
-
-// initWasm may run only once per process, and tests build the layer repeatedly.
-let resvgReady: Promise<void> | undefined;
-
-const loadResvg = Effect.gen(function* () {
-	const fs = yield* FileSystem.FileSystem;
-	const path = yield* Path.Path;
-	const wasmPath = yield* path
-		.fromFileUrl(
-			new URL(import.meta.resolve("@resvg/resvg-wasm/index_bg.wasm")),
-		)
-		.pipe(
-			Effect.mapError(
-				(cause) =>
-					new OgImageError({
-						message: "Could not locate the resvg wasm",
-						cause,
-					}),
-			),
-		);
-	const wasm = yield* fs.readFile(wasmPath).pipe(
-		Effect.mapError(
-			(cause) =>
-				new OgImageError({
-					message: `Could not read the resvg wasm at ${wasmPath}`,
-					cause,
-				}),
-		),
-	);
-	yield* Effect.tryPromise({
-		try: () => (resvgReady ??= initWasm(wasm)),
-		catch: (cause) =>
-			new OgImageError({
-				message: "Could not initialise the resvg wasm",
-				cause,
-			}),
-	});
-});
-
-/** Turns satori's SVG into a 1200 px wide PNG. */
-export class SvgRasterizer extends Context.Service<
-	SvgRasterizer,
-	{
-		readonly toPng: (
-			svg: string,
-			background: string,
-		) => Uint8Array<ArrayBuffer>;
-	}
->()("yazzy/SvgRasterizer") {
-	/** resvg compiled to wasm: runs on any runtime, without a platform binary. */
-	static readonly wasm = Layer.effect(
-		SvgRasterizer,
-		Effect.as(
-			loadResvg,
-			SvgRasterizer.of({
-				toPng: (svg, background) =>
-					new Uint8Array(
-						new Resvg(svg, {
-							background,
-							fitTo: { mode: "width", value: 1200 },
-						})
-							.render()
-							.asPng(),
-					),
-			}),
-		),
-	);
-
-	/**
-	 * resvg's native binding. On a shared Fly CPU wasm made OG images 20-30%
-	 * slower. Imported on demand, so a platform without the binary can fall
-	 * back to wasm.
-	 */
-	static readonly native = Layer.effect(
-		SvgRasterizer,
-		Effect.tryPromise({
-			try: async () => {
-				const { Resvg: NativeResvg } = await import("@resvg/resvg-js");
-				// Satori already turns text into paths. Scanning system fonts
-				// would cost seconds per image and change nothing.
-				const font = { loadSystemFonts: false };
-				new NativeResvg("<svg xmlns='http://www.w3.org/2000/svg'/>", { font });
-				return SvgRasterizer.of({
-					toPng: (svg, background) =>
-						new Uint8Array(
-							new NativeResvg(svg, {
-								background,
-								font,
-								fitTo: { mode: "width", value: 1200 },
-							})
-								.render()
-								.asPng(),
-						),
-				});
-			},
-			catch: (cause) =>
-				new OgImageError({
-					message: "Could not load resvg's native binding",
-					cause,
-				}),
-		}),
-	);
-
-	/** Native where its binary loads, wasm otherwise. */
-	static readonly nativeOrWasm = SvgRasterizer.native.pipe(
-		Layer.catchTag("OgImageError", (error) => {
-			log.warn("Rendering OG images with wasm resvg", {
-				"error.message": error.message,
-			});
-			return SvgRasterizer.wasm;
-		}),
-	);
-}
 
 /** The slice of Takumi's Renderer the OgImage layers use. */
 interface TakumiRenderer {
@@ -481,14 +283,12 @@ const takumiLayer = <R>(
 				options: OgImageOptions,
 			) {
 				const { c, title } = optionsFor(options);
-				const node = createTakumiElement(
-					createOgElement(
-						options.hostname,
-						title,
-						options.author,
-						options.published,
-						c,
-					),
+				const node = createOgElement(
+					options.hostname,
+					title,
+					options.author,
+					options.published,
+					c,
 				);
 				const png = yield* Effect.tryPromise({
 					try: () =>
@@ -506,73 +306,36 @@ const takumiLayer = <R>(
 		}),
 	);
 
-const satoriResvgLayer = (service: Context.Key<OgImage, OgImageService>) =>
-	Layer.effect(
-		service,
-		Effect.gen(function* () {
-			const fonts = yield* loadFonts;
-			const rasterizer = yield* SvgRasterizer;
-
-			const render = Effect.fn("OgImage.render")(function* (
-				options: OgImageOptions,
-			) {
-				const { c, title } = optionsFor(options);
-				const element = createOgElement(
-					options.hostname,
-					title,
-					options.author,
-					options.published,
-					c,
-				);
-
-				const svg = yield* Effect.tryPromise({
-					try: () =>
-						satori(element, {
-							width: 1200,
-							height: 630,
-							fonts: [
-								{
-									name: "Inter",
-									data: fonts.inter,
-									weight: 400,
-									style: "normal",
-								},
-								{
-									name: "Source Serif",
-									data: fonts.sourceSerif,
-									weight: 600,
-									style: "normal",
-								},
-							],
-						}),
-					catch: (cause) =>
-						new OgImageError({
-							message: "Could not render the OG image to SVG",
-							cause,
-						}),
-				});
-
-				return yield* Effect.try({
-					try: () => rasterizer.toPng(svg, c.bg),
-					catch: (cause) =>
-						new OgImageError({
-							message: "Could not render the OG image to PNG",
-							cause,
-						}),
-				});
-			});
-
-			return OgImage.of({ render });
-		}),
-	);
-
 /** Renders the Open Graph image without touching the network. */
 export class OgImage extends Context.Service<OgImage, OgImageService>()(
 	"yazzy/OgImage",
 ) {
-	/** Satori for layout, resvg for pixels: the renderer the app uses by default. */
-	static readonly satoriResvg = satoriResvgLayer(this);
+	/** Takumi's native binding. */
 	static readonly takumi = takumiLayer(this, loadNativeTakumi);
+
+	/** Takumi compiled to wasm: runs on any runtime, without a platform binary. */
 	static readonly takumiWasm = takumiLayer(this, loadWasmTakumi);
-	static readonly layer = this.satoriResvg;
+
+	/**
+	 * Native where its binary loads, wasm otherwise. The native loader is a
+	 * parameter so a test can make it fail without hiding a real binary.
+	 */
+	static readonly takumiNativeOrWasm = (
+		native: Effect.Effect<
+			TakumiRenderer,
+			OgImageError,
+			FileSystem.FileSystem | Path.Path
+		>,
+	) =>
+		takumiLayer(this, native).pipe(
+			Layer.catchTag("OgImageError", (error) => {
+				log.warn("Rendering OG images with wasm Takumi", {
+					"error.message": error.message,
+				});
+				return takumiLayer(this, loadWasmTakumi);
+			}),
+		);
+
+	/** The renderer the app uses: native Takumi, falling back to wasm. */
+	static readonly layer = this.takumiNativeOrWasm(loadNativeTakumi);
 }

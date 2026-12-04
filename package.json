@@ -19,8 +19,6 @@
 		"@effect/platform-bun": "4.2.0",
 		"@effect/platform-node": "4.2.0",
 		"@effect/sql-libsql": "4.2.0",
-		"@resvg/resvg-js": "2.6.2",
-		"@resvg/resvg-wasm": "2.6.2",
 		"@takumi-rs/core": "2.22.1",
 		"@takumi-rs/wasm": "2.22.1",
 		"defuddle": "0.19.2",
@@ -29,7 +27,6 @@
 		"ipaddr.js": "^2.5.0",
 		"linkedom": "^0.18.12",
 		"sanitize-html": "^2.18.2",
-		"satori": "^0.25.0",
 		"turndown": "^7.2.2"
 	},
 	"devDependencies": {

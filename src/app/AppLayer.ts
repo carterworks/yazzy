@@ -11,8 +11,9 @@ import { AppConfig } from "./AppConfig";
 import { Observability } from "./observability";
 
 /**
- * Every service the routes use. It needs FileSystem, Path and Dns from the
- * platform the entrypoint picks; HTTP goes through fetch on every runtime.
+ * Every service the routes use. The entrypoint only supplies the platform's
+ * FileSystem, Path and Dns; HTTP goes through fetch on every runtime, and the
+ * OG renderer builds its own Takumi renderer here.
  */
 export const AppLayer = Layer.mergeAll(
 	ArticleStore.layer.pipe(Layer.provideMerge(Database)),

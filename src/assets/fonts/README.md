@@ -7,4 +7,4 @@
 
 Both were downloaded once from jsDelivr's fontsource CDN at those pinned
 versions. They are SIL Open Font License 1.1; the license texts sit next to
-them. satori reads the TTFs, so they are committed rather than fetched.
+them. Takumi reads the TTFs, so they are committed rather than fetched.
