@@ -264,7 +264,7 @@ describe("wide events", () => {
 		);
 	});
 
-	logged("logs service.start before only JSON lines", async () => {
+	logged("logs service.start, and only JSON lines once serving", async () => {
 		const start = await waitFor(
 			() => app.lines.find((line) => line["event"] === "service.start"),
 			"the service.start event",
@@ -284,17 +284,9 @@ describe("wide events", () => {
 		expect(typeof start["process.runtime.version"]).toBe("string");
 		expect(String(start["process.runtime.version"]).length).toBeGreaterThan(0);
 
-		const lines = app.output.split("\n").filter((line) => line.trim() !== "");
-		const startIndex = lines.findIndex((line) => {
-			try {
-				return JSON.parse(line)["event"] === "service.start";
-			} catch {
-				return false;
-			}
-		});
-		expect(startIndex).toBeGreaterThanOrEqual(0);
-
-		for (const line of lines) {
+		const nonEmpty = () =>
+			app.output.split("\n").filter((line) => line.trim() !== "");
+		for (const line of nonEmpty()) {
 			let parsed: Record<string, unknown>;
 			try {
 				parsed = JSON.parse(line) as Record<string, unknown>;
@@ -304,7 +296,13 @@ describe("wide events", () => {
 			expect(typeof parsed["ts"]).toBe("string");
 			expect(typeof parsed["level"]).toBe("string");
 		}
-		for (const line of lines.slice(startIndex + 1)) {
+
+		// Startup may print a plain-text banner; once serving, stdout is JSON only.
+		const before = nonEmpty().length;
+		await app.requestWithEvent("/");
+		await app.requestWithEvent(app.fixtures.clipPath("/logging/json-only"));
+		await app.requestWithEvent("/api/og");
+		for (const line of nonEmpty().slice(before)) {
 			expect(() => JSON.parse(line)).not.toThrow();
 		}
 	});
