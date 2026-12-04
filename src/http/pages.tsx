@@ -18,6 +18,7 @@ import {
 	SummaryFragment,
 	type SummaryResult,
 } from "../views/pages";
+import { UiPage } from "../views/UiPage";
 
 const HTML = "text/html; charset=utf-8";
 
@@ -188,4 +189,12 @@ const clip = HttpRouter.add(
 	}),
 );
 
-export const PageRoutes = Layer.mergeAll(home, errorPage, summary, clip);
+const ui = HttpRouter.add(
+	"GET",
+	"/ui",
+	Effect.gen(function* () {
+		return yield* render(<UiPage theme={yield* theme} />);
+	}),
+);
+
+export const PageRoutes = Layer.mergeAll(home, errorPage, summary, clip, ui);

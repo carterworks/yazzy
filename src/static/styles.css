@@ -518,3 +518,40 @@ body {
 		filter: none;
 	}
 }
+
+/* UI gallery: the demo theme toggle's icon transition. */
+.demo-icon-container {
+	position: relative;
+	display: block;
+	width: 1rem;
+	height: 1rem;
+}
+
+.demo-theme-icon {
+	position: absolute;
+	inset: 0;
+	opacity: 0;
+	transform: scale(0.92);
+	filter: blur(2px);
+	transition:
+		opacity 0.28s cubic-bezier(0.25, 0.46, 0.45, 0.94),
+		transform 0.28s cubic-bezier(0.25, 0.46, 0.45, 0.94),
+		filter 0.28s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+	will-change: transform, opacity, filter;
+}
+
+[data-theme="light"] .demo-theme-icon-light,
+[data-theme="dark"] .demo-theme-icon-dark,
+[data-theme="system"] .demo-theme-icon-system {
+	opacity: 1;
+	transform: scale(1);
+	filter: blur(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.demo-theme-icon {
+		transition: opacity 0s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+		transform: scale(1);
+		filter: none;
+	}
+}
