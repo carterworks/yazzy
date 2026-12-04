@@ -1,4 +1,4 @@
-import { Resvg } from "@resvg/resvg-js";
+import { Resvg, initWasm } from "@resvg/resvg-wasm";
 import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect";
 import satori from "satori";
 
@@ -209,6 +209,44 @@ const loadFonts = Effect.gen(function* () {
 	};
 });
 
+// initWasm may run only once per process, and tests build the layer repeatedly.
+let resvgReady: Promise<void> | undefined;
+
+const loadResvg = Effect.gen(function* () {
+	const fs = yield* FileSystem.FileSystem;
+	const path = yield* Path.Path;
+	const wasmPath = yield* path
+		.fromFileUrl(
+			new URL(import.meta.resolve("@resvg/resvg-wasm/index_bg.wasm")),
+		)
+		.pipe(
+			Effect.mapError(
+				(cause) =>
+					new OgImageError({
+						message: "Could not locate the resvg wasm",
+						cause,
+					}),
+			),
+		);
+	const wasm = yield* fs.readFile(wasmPath).pipe(
+		Effect.mapError(
+			(cause) =>
+				new OgImageError({
+					message: `Could not read the resvg wasm at ${wasmPath}`,
+					cause,
+				}),
+		),
+	);
+	yield* Effect.tryPromise({
+		try: () => (resvgReady ??= initWasm(wasm)),
+		catch: (cause) =>
+			new OgImageError({
+				message: "Could not initialise the resvg wasm",
+				cause,
+			}),
+	});
+});
+
 /** Renders the Open Graph image without touching the network. */
 export class OgImage extends Context.Service<
 	OgImage,
@@ -221,7 +259,9 @@ export class OgImage extends Context.Service<
 	static readonly layer = Layer.effect(
 		OgImage,
 		Effect.gen(function* () {
-			const fonts = yield* loadFonts;
+			const [fonts] = yield* Effect.all([loadFonts, loadResvg], {
+				concurrency: 2,
+			});
 
 			const render = Effect.fn("OgImage.render")(function* (
 				options: OgImageOptions,

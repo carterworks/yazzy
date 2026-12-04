@@ -42,3 +42,37 @@ Startup is the time from spawning the server to its first answered request, whic
 **The container keeps running Bun.** It starts in about half the time and uses less memory at every point. Node with V8's defaults never returns memory and reaches 830 MB, too close to Fly's 1 GB; capping its heap helps but still leaves it above Bun. Step 7 re-measures and confirms this.
 
 Against the baseline, Bun's idle RSS rose from 56 MB to 92 MB and its peak from 275 MB to 319 MB, from loading Effect and the libSQL native client. Cached clips went from 7.5 ms to 9.1 ms at p50. Memory settles back to about the same level (172 MB then, 181 MB now).
+
+## Step 4: bundled fonts and wasm resvg
+
+`/api/og` now reads two committed TTFs at layer build and renders with
+`@resvg/resvg-wasm` instead of `@resvg/resvg-js`. The fonts are no longer
+downloaded, so the first image no longer pays for jsDelivr.
+
+Before choosing, both renderers were measured through `bun run measure
+--clips 50 --cached 50 --og 30`, three runs each, on Bun and on Node (`--cmd
+"node dist/server/entry.mjs"`). Medians:
+
+| Runtime | Renderer | First OG image |   OG p50 |   OG p95 | RSS after OG | Idle RSS |
+| :------ | :------- | -------------: | -------: | -------: | -----------: | -------: |
+| Bun     | native   |       2,361 ms | 2,277 ms | 2,420 ms |       272 MB |   114 MB |
+| Bun     | wasm     |         120 ms |    38 ms |    56 ms |       281 MB |   123 MB |
+| Node    | native   |       2,355 ms | 2,316 ms | 2,388 ms |       308 MB |   193 MB |
+| Node    | wasm     |          95 ms |    28 ms |    32 ms |       548 MB |   197 MB |
+
+**The 2.3 s was not rendering.** Timing the steps separately gives satori
+6–44 ms and resvg's `render()` about 20 ms. Almost all of the time sat in the
+native `Resvg` constructor, which by default scans and parses every system
+font (`loadSystemFonts: true`) for each instance. Satori already turns text
+into paths, so that scan buys nothing: a native resvg constructed with
+`font: { loadSystemFonts: false }` produces a byte-identical PNG (same
+SHA-256), rendering in about 20 ms against wasm's 72 ms.
+
+So the 60x gap in the table is the font scan, not native against wasm: with
+the scan off, native would be a few tens of milliseconds faster per image.
+**Wasm is kept anyway**, as the ADR prefers when it measures acceptable. At a 38 ms
+p50 it is fast enough, it needs no per-platform binary, and it doesn't rule
+out Workers. Wasm never scans system fonts, so no setting is needed. On Bun, the
+container runtime, its memory after the images is within 3% of native (281 vs
+272 MB). Node holds more wasm memory (548 vs 308 MB). The native dependency is
+removed.

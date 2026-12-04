@@ -17,7 +17,7 @@
 		"@astrojs/node": "^10.0.1",
 		"@effect/platform-node": "4.2.0",
 		"@effect/sql-libsql": "4.2.0",
-		"@resvg/resvg-js": "^2.6.2",
+		"@resvg/resvg-wasm": "2.6.2",
 		"@tailwindcss/vite": "^4.2.1",
 		"astro": "^6.0.4",
 		"defuddle": "0.19.2",
