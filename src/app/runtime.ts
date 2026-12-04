@@ -1,17 +1,28 @@
-import { NodeFileSystem, NodePath } from "@effect/platform-node";
+import { NodeDns, NodeFileSystem, NodePath } from "@effect/platform-node";
 import { Cause, type Effect, Exit, Layer, ManagedRuntime } from "effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { ArticleStore } from "../db/ArticleStore";
 import { Database } from "../db/Database";
+import { Clipper } from "../services/clipper";
+import { Markdown } from "../services/markdown";
+import { PublicFetch } from "../services/public-fetch";
 import { AppConfig } from "./AppConfig";
 
 // Astro's Node adapter is the entrypoint until it is retired, so the platform
 // layer lives here for now; it moves to main.node.ts and main.bun.ts then.
-const Platform = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
-
-export const AppLayer = ArticleStore.layer.pipe(
-	Layer.provideMerge(Database),
-	Layer.provideMerge(Layer.mergeAll(AppConfig.layer, Platform)),
+const Platform = Layer.mergeAll(
+	NodeFileSystem.layer,
+	NodePath.layer,
+	NodeDns.layer,
+	FetchHttpClient.layer,
 );
+
+export const AppLayer = Layer.mergeAll(
+	ArticleStore.layer.pipe(Layer.provideMerge(Database)),
+	Clipper.layer.pipe(
+		Layer.provideMerge(Layer.mergeAll(PublicFetch.layer, Markdown.layer)),
+	),
+).pipe(Layer.provideMerge(Layer.mergeAll(AppConfig.layer, Platform)));
 
 /** The one runtime the server runs its effects in, built on first use. */
 export const runtime = ManagedRuntime.make(AppLayer);

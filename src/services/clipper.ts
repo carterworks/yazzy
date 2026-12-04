@@ -1,10 +1,20 @@
 import { Defuddle } from "defuddle/node";
-import createDomPurify from "dompurify";
+import {
+	Context,
+	Duration,
+	Effect,
+	Layer,
+	Option,
+	Schema,
+	Stream,
+} from "effect";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { parseHTML } from "linkedom";
+import { AppConfig } from "../app/AppConfig";
 import type { ReadablePage } from "../types";
 import { getArticleLocale } from "./article-locale";
-import convertHtmlToMarkdown from "./markdown";
-import { NonPublicUrlError, fetchPublic } from "./public-fetch";
+import { Markdown } from "./markdown";
+import { NonPublicUrlError, PublicFetch } from "./public-fetch";
 import { facet } from "./telemetry";
 
 type ClipFields = {
@@ -18,43 +28,69 @@ type ClipFields = {
 };
 const telemetry = facet<ClipFields>("clip");
 
+const fields = {
+	message: Schema.String,
+	cause: Schema.optional(Schema.Defect()),
+};
+
 /** The site being clipped responded with an error status. */
-export class UpstreamHttpError extends Error {
-	override name = "UpstreamHttpError";
-}
+export class UpstreamHttpError extends Schema.TaggedError<UpstreamHttpError>()(
+	"UpstreamHttpError",
+	fields,
+) {}
 
 /** The site being clipped couldn't be reached at all. */
-export class UpstreamFetchError extends Error {
-	override name = "UpstreamFetchError";
-}
+export class UpstreamFetchError extends Schema.TaggedError<UpstreamFetchError>()(
+	"UpstreamFetchError",
+	fields,
+) {}
 
-export class UnsupportedContentTypeError extends Error {
-	override name = "UnsupportedContentTypeError";
-}
+export class UnsupportedContentTypeError extends Schema.TaggedError<UnsupportedContentTypeError>()(
+	"UnsupportedContentTypeError",
+	fields,
+) {}
 
-export class ExtractionError extends Error {
-	override name = "ExtractionError";
-}
+export class ExtractionError extends Schema.TaggedError<ExtractionError>()(
+	"ExtractionError",
+	fields,
+) {}
 
 /** The site didn't finish responding within CLIP_TIMEOUT_MS. */
-export class UpstreamTimeoutError extends Error {
-	override name = "UpstreamTimeoutError";
-}
+export class UpstreamTimeoutError extends Schema.TaggedError<UpstreamTimeoutError>()(
+	"UpstreamTimeoutError",
+	fields,
+) {}
 
 /** The page is bigger than CLIP_MAX_HTML_BYTES. */
-export class ResponseTooLargeError extends Error {
-	override name = "ResponseTooLargeError";
-}
+export class ResponseTooLargeError extends Schema.TaggedError<ResponseTooLargeError>()(
+	"ResponseTooLargeError",
+	fields,
+) {}
 
-// One deadline covers every redirect hop and the body, so a slow or endless
-// response can't hold a request open. The size cap applies to decoded bytes,
-// which also bounds compressed responses that expand far beyond their length.
-const DEFAULT_TIMEOUT_MS = 20_000;
-const DEFAULT_MAX_HTML_BYTES = 13 * 1024 * 1024;
+export type ClipError =
+	| NonPublicUrlError
+	| UpstreamHttpError
+	| UpstreamFetchError
+	| UnsupportedContentTypeError
+	| ExtractionError
+	| UpstreamTimeoutError
+	| ResponseTooLargeError;
 
-function positiveNumberFromEnv(name: string, fallback: number): number {
-	const value = Number(process.env[name]);
-	return Number.isFinite(value) && value > 0 ? value : fallback;
+/** The status a failed clip is shown with; anything unexpected is a 500. */
+export function clipFailureStatus(error: unknown): number {
+	switch ((error as Partial<ClipError> | null)?._tag) {
+		case "UnsupportedContentTypeError":
+		case "NonPublicUrlError":
+		case "ResponseTooLargeError":
+			return 422;
+		case "UpstreamTimeoutError":
+			return 504;
+		case "UpstreamHttpError":
+		case "UpstreamFetchError":
+			return 502;
+		default:
+			return 500;
+	}
 }
 
 const supportedContentTypes = [
@@ -80,126 +116,57 @@ function patchLinkedomDocument(doc: Document, url: string): void {
 	d["URL"] = url;
 }
 
-async function readBody(
-	response: Response,
+const readBody = (
+	response: HttpClientResponse.HttpClientResponse,
 	url: URL,
 	maxBytes: number,
-): Promise<Uint8Array> {
-	const tooLarge = (detail: string) =>
-		new ResponseTooLargeError(
-			`${url.toString()} ${detail}; the limit is ${maxBytes} bytes`,
-		);
-	const declared = Number(response.headers.get("content-length"));
-	if (declared > 0) telemetry.set({ content_length: declared });
-	if (declared > maxBytes) {
-		await response.body?.cancel();
-		throw tooLarge(`declares ${declared} bytes`);
-	}
-	if (!response.body) return new Uint8Array();
-	const reader = response.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		total += value.byteLength;
-		if (total > maxBytes) {
-			await reader.cancel();
-			throw tooLarge(`sent more than ${maxBytes} bytes`);
+) =>
+	Effect.gen(function* () {
+		const tooLarge = (detail: string) =>
+			new ResponseTooLargeError({
+				message: `${url.toString()} ${detail}; the limit is ${maxBytes} bytes`,
+			});
+		const declared = Number(response.headers["content-length"]);
+		if (declared > 0) telemetry.set({ content_length: declared });
+		if (declared > maxBytes) {
+			return yield* tooLarge(`declares ${declared} bytes`);
 		}
-		chunks.push(value);
-	}
-	const bytes = new Uint8Array(total);
-	let offset = 0;
-	for (const chunk of chunks) {
-		bytes.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
-	return bytes;
-}
-
-async function download(url: URL): Promise<{ html: string; url: URL }> {
-	const timeoutMs = positiveNumberFromEnv(
-		"CLIP_TIMEOUT_MS",
-		DEFAULT_TIMEOUT_MS,
-	);
-	const maxBytes = positiveNumberFromEnv(
-		"CLIP_MAX_HTML_BYTES",
-		DEFAULT_MAX_HTML_BYTES,
-	);
-	const signal = AbortSignal.timeout(timeoutMs);
-	const timedOut = (cause: unknown) =>
-		new UpstreamTimeoutError(
-			`${url.toString()} didn't finish responding within ${timeoutMs} ms`,
-			{ cause },
+		const chunks: Uint8Array[] = [];
+		let total = 0;
+		yield* response.stream.pipe(
+			Stream.mapError(
+				(cause) =>
+					new UpstreamFetchError({
+						message: `Failed to fetch ${url.toString()}`,
+						cause,
+					}),
+			),
+			Stream.runForEach((chunk) => {
+				total += chunk.byteLength;
+				if (total > maxBytes) {
+					return Effect.fail(tooLarge(`sent more than ${maxBytes} bytes`));
+				}
+				chunks.push(chunk);
+				return Effect.void;
+			}),
 		);
-	let response: Response;
-	let finalUrl: URL;
-	try {
-		({ response, url: finalUrl } = await fetchPublic(url, {
-			headers: {
-				"User-Agent": "YazzyWebClipper/0.0.1",
-			},
-			signal,
-		}));
-	} catch (err) {
-		if (err instanceof NonPublicUrlError) throw err;
-		if (signal.aborted) throw timedOut(err);
-		throw new UpstreamFetchError(`Failed to fetch ${url.toString()}`, {
-			cause: err,
-		});
-	}
-	telemetry.set({ upstream_status: response.status });
-	if (!response.ok) {
-		throw new UpstreamHttpError(
-			`Failed to fetch ${url.toString()}: ${response.status} ${response.statusText}`,
-		);
-	}
-	const contentType = response.headers.get("content-type");
-	if (!contentType) {
-		throw new UnsupportedContentTypeError(
-			`No content type specified for ${url.toString()}`,
-		);
-	}
-	// Extract the base content type without parameters
-	const baseContentType = contentType.split(";")[0].trim().toLowerCase();
-	telemetry.set({ content_type: baseContentType });
-	if (!supportedContentTypes.includes(baseContentType)) {
-		throw new UnsupportedContentTypeError(
-			`URL "${url.toString()}" has unsupported content type: ${baseContentType}`,
-		);
-	}
-	let bytes: Uint8Array;
-	try {
-		bytes = await readBody(response, url, maxBytes);
-	} catch (err) {
-		if (signal.aborted && !(err instanceof ResponseTooLargeError)) {
-			throw timedOut(err);
+		const bytes = new Uint8Array(total);
+		let offset = 0;
+		for (const chunk of chunks) {
+			bytes.set(chunk, offset);
+			offset += chunk.byteLength;
 		}
-		throw err;
-	}
-	telemetry.set({ html_bytes: bytes.byteLength });
-	return { html: new TextDecoder().decode(bytes), url: finalUrl };
-}
-
-async function fetchPage(
-	requestedUrl: URL,
-): Promise<{ document: Document; url: URL }> {
-	const { html, url } = await telemetry.time("fetch", () =>
-		download(requestedUrl),
-	);
-
-	const { document, window } = await telemetry.time("parse", () => {
-		const parsed = parseHTML(html);
-		patchLinkedomDocument(parsed.document, url.toString());
-		return parsed;
+		return bytes;
 	});
 
-	await telemetry.time("sanitize", () => {
-		const DOMPurify = createDomPurify(window);
-		document.body.innerHTML = DOMPurify.sanitize(document.body.innerHTML);
-	});
+function statusText(response: HttpClientResponse.HttpClientResponse): string {
+	return HttpClientResponse.toWeb(response).pipe(
+		Option.map((web) => web.statusText),
+		Option.getOrElse(() => ""),
+	);
+}
 
+function normalizePage(document: Document, url: URL): void {
 	// force lazy-loaded images to load
 	const LAZY_DATA_ATTRS = [
 		"data-src",
@@ -235,8 +202,6 @@ async function fetchPage(
 		invalidUrls += normalizeResourceUrls(document, url, selector, attribute);
 	}
 	telemetry.set({ invalid_urls: invalidUrls });
-
-	return { document, url };
 }
 
 function normalizeResourceUrls(
@@ -350,89 +315,170 @@ function convertMarkdownToPlainText(markdown: string): string {
 	return plainText;
 }
 
-async function clipArticle(url: URL): Promise<ReadablePage> {
-	telemetry.set({ host: url.hostname });
-	const { document: pageDocument, url: pageUrl } = await fetchPage(url);
+export class Clipper extends Context.Service<
+	Clipper,
+	{
+		/** Downloads a page within the clip limits and extracts its article. */
+		readonly clip: (url: URL) => Effect.Effect<ReadablePage, ClipError>;
+	}
+>()("yazzy/Clipper") {
+	static readonly layer = Layer.effect(
+		Clipper,
+		Effect.gen(function* () {
+			const { clip: limits } = yield* AppConfig;
+			const publicFetch = yield* PublicFetch;
+			const markdown = yield* Markdown;
 
-	const article = await telemetry.time("extract", () =>
-		Defuddle(pageDocument, pageUrl.toString()),
+			// One deadline covers every redirect hop and the body, so a slow or
+			// endless response can't hold a request open. The size cap applies to
+			// decoded bytes, which also bounds compressed responses that expand far
+			// beyond their length.
+			const download = (url: URL) =>
+				Effect.gen(function* () {
+					const { response, url: finalUrl } = yield* publicFetch
+						.get(url, { "User-Agent": "YazzyWebClipper/0.0.1" })
+						.pipe(
+							Effect.catchTag("PublicFetchError", (cause) =>
+								Effect.fail(
+									new UpstreamFetchError({
+										message: `Failed to fetch ${url.toString()}`,
+										cause,
+									}),
+								),
+							),
+						);
+					telemetry.set({ upstream_status: response.status });
+					if (response.status < 200 || response.status > 299) {
+						return yield* new UpstreamHttpError({
+							message: `Failed to fetch ${url.toString()}: ${response.status} ${statusText(response)}`,
+						});
+					}
+					const contentType = response.headers["content-type"];
+					if (!contentType) {
+						return yield* new UnsupportedContentTypeError({
+							message: `No content type specified for ${url.toString()}`,
+						});
+					}
+					const baseContentType = contentType
+						.split(";")[0]!
+						.trim()
+						.toLowerCase();
+					telemetry.set({ content_type: baseContentType });
+					if (!supportedContentTypes.includes(baseContentType)) {
+						return yield* new UnsupportedContentTypeError({
+							message: `URL "${url.toString()}" has unsupported content type: ${baseContentType}`,
+						});
+					}
+					const bytes = yield* readBody(response, url, limits.maxHtmlBytes);
+					telemetry.set({ html_bytes: bytes.byteLength });
+					return { html: new TextDecoder().decode(bytes), url: finalUrl };
+				}).pipe(
+					Effect.scoped,
+					Effect.timeoutOrElse({
+						duration: Duration.millis(limits.timeoutMs),
+						orElse: () =>
+							Effect.fail(
+								new UpstreamTimeoutError({
+									message: `${url.toString()} didn't finish responding within ${limits.timeoutMs} ms`,
+								}),
+							),
+					}),
+					telemetry.timed("fetch"),
+				);
+
+			const clip = Effect.fn("Clipper.clip")(function* (url: URL) {
+				telemetry.set({ host: url.hostname });
+				const page = yield* download(url);
+				const pageUrl = page.url;
+				const pageDocument = yield* Effect.sync(() => {
+					const { document } = parseHTML(page.html);
+					patchLinkedomDocument(document, pageUrl.toString());
+					return document;
+				}).pipe(telemetry.timed("parse"));
+				normalizePage(pageDocument, pageUrl);
+
+				const article = yield* Effect.promise(() =>
+					Defuddle(pageDocument, pageUrl.toString()),
+				).pipe(telemetry.timed("extract"));
+				if (!article) {
+					return yield* new ExtractionError({
+						message: `Failed to parse article contents of "${url.toString()}"`,
+					});
+				}
+				const locale = getArticleLocale(pageDocument, article.content);
+
+				// TODO: reimplement code syntax highlighting with shiki
+				// TODO: reimplement header linking
+
+				const markdownBody = yield* markdown
+					.fromHtml(article.content, pageUrl.toString())
+					.pipe(telemetry.timed("markdown"));
+				telemetry.set({ markdown_chars: markdownBody.length });
+				if (!markdownBody.trim()) {
+					return yield* new ExtractionError({
+						message: `No readable content found at "${url.toString()}"`,
+					});
+				}
+
+				// Fetch byline, meta author, property author, or site name
+				const author =
+					article.author ||
+					getMetaContent(pageDocument, "name", "author") ||
+					getMetaContent(pageDocument, "property", "author") ||
+					getMetaContent(pageDocument, "property", "og:site_name");
+
+				const tags = [
+					"clippings",
+					...(
+						pageDocument
+							.querySelector("meta[name='keywords' i]")
+							?.getAttribute("content")
+							?.split(",") ?? []
+					).map((keyword) => keyword.split(" ").join("")),
+					...(article.schemaOrgData?.articleSection ?? []),
+				];
+
+				/* Try to get published date */
+				let published =
+					article.published ||
+					article.schemaOrgData?.datePublished ||
+					pageDocument.querySelector("time")?.getAttribute("datetime");
+				if (typeof published === "string") {
+					published = published.trim().split(/,\s+/gi)[0];
+				}
+				// Sites sometimes give relative text such as "19 minutes ago", which parses to
+				// an invalid Date that later throws in toISOString().
+				if (published) {
+					const date = new Date(published);
+					published = Number.isNaN(date.getTime()) ? undefined : date;
+				}
+
+				const title =
+					article.title ||
+					article.schemaOrgData.headline ||
+					article.schemaOrgData.name ||
+					pageDocument.title;
+
+				const textContent = yield* Effect.sync(() =>
+					convertMarkdownToPlainText(markdownBody),
+				).pipe(telemetry.timed("plaintext"));
+
+				const clipped: ReadablePage = {
+					title,
+					...locale,
+					url: url.toString(),
+					published,
+					createdAt: new Date(),
+					author,
+					tags,
+					markdownContent: markdownBody,
+					textContent,
+					htmlContent: article.content,
+				};
+				return clipped;
+			});
+
+			return Clipper.of({ clip });
+		}),
 	);
-
-	if (!article) {
-		throw new ExtractionError(
-			`Failed to parse article contents of "${url.toString()}"`,
-		);
-	}
-	const locale = getArticleLocale(pageDocument, article.content);
-
-	// TODO: reimplement code syntax highlighting with shiki
-	// TODO: reimplement header linking
-
-	const markdownBody = await telemetry.time("markdown", () =>
-		convertHtmlToMarkdown(article.content, pageUrl.toString()),
-	);
-	telemetry.set({ markdown_chars: markdownBody.length });
-	if (!markdownBody.trim()) {
-		throw new ExtractionError(
-			`No readable content found at "${url.toString()}"`,
-		);
-	}
-
-	// Fetch byline, meta author, property author, or site name
-	const author =
-		article.author ||
-		getMetaContent(pageDocument, "name", "author") ||
-		getMetaContent(pageDocument, "property", "author") ||
-		getMetaContent(pageDocument, "property", "og:site_name");
-
-	const tags = [
-		"clippings",
-		...(
-			pageDocument
-				.querySelector("meta[name='keywords' i]")
-				?.getAttribute("content")
-				?.split(",") ?? []
-		).map((keyword) => keyword.split(" ").join("")),
-		...(article.schemaOrgData?.articleSection ?? []),
-	];
-
-	/* Try to get published date */
-	let published =
-		article.published ||
-		article.schemaOrgData?.datePublished ||
-		pageDocument.querySelector("time")?.getAttribute("datetime");
-	if (typeof published === "string") {
-		published = published.trim().split(/,\s+/gi)[0];
-	}
-	// Sites sometimes give relative text such as "19 minutes ago", which parses to
-	// an invalid Date that later throws in toISOString().
-	if (published) {
-		const date = new Date(published);
-		published = Number.isNaN(date.getTime()) ? undefined : date;
-	}
-
-	const title =
-		article.title ||
-		article.schemaOrgData.headline ||
-		article.schemaOrgData.name ||
-		pageDocument.title;
-
-	return {
-		title,
-		...locale,
-		url: url.toString(),
-		published,
-		createdAt: new Date(),
-		author,
-		tags,
-		markdownContent: markdownBody,
-		textContent: await telemetry.time("plaintext", () =>
-			convertMarkdownToPlainText(markdownBody),
-		),
-		htmlContent: article.content,
-	};
-}
-
-export async function clip(url: URL): Promise<ReadablePage> {
-	return clipArticle(url);
 }

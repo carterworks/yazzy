@@ -22,7 +22,6 @@
 		"@tailwindcss/vite": "^4.2.1",
 		"astro": "^6.0.4",
 		"defuddle": "0.19.2",
-		"dompurify": "^3.3.2",
 		"effect": "4.2.0",
 		"ipaddr.js": "^2.5.0",
 		"linkedom": "^0.18.12",
@@ -35,7 +34,6 @@
 	},
 	"devDependencies": {
 		"@types/bun": "^1.4.5",
-		"@types/dompurify": "^3.2.0",
 		"@types/sanitize-html": "^2.16.2",
 		"@types/turndown": "^5.0.6",
 		"drizzle-kit": "^0.31.9",

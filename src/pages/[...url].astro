@@ -9,16 +9,9 @@ import Obsidian from "../components/icons/Obsidian.astro";
 import BasePage from "../layouts/BasePage.astro";
 import { applyLocalDirections } from "../services/article-locale";
 import { cache } from "../services/cache";
-import {
-	ResponseTooLargeError,
-	UnsupportedContentTypeError,
-	UpstreamFetchError,
-	UpstreamHttpError,
-	UpstreamTimeoutError,
-	clip,
-} from "../services/clipper";
-import convertHtmlToMarkdown from "../services/markdown";
-import { NonPublicUrlError } from "../services/public-fetch";
+import { run } from "../app/runtime";
+import { Clipper, clipFailureStatus } from "../services/clipper";
+import { Markdown } from "../services/markdown";
 import { event } from "../services/telemetry";
 import type { ReadablePage } from "../types";
 import {
@@ -46,7 +39,10 @@ function escapeDoubleQuotes(value: string): string {
 	return value.replace(/"/g, '\\"');
 }
 
-function generateObsidianContents(article: ReadablePage): string {
+function generateObsidianContents(
+	article: ReadablePage,
+	summaryMarkdown: string | undefined,
+): string {
 	const authorBrackets = article.author ? `[[${article.author}]]` : "";
 	const frontmatter = {
 		category: "[[Clippings]]",
@@ -83,10 +79,10 @@ function generateObsidianContents(article: ReadablePage): string {
 	fileContent = fileContent.replace(/(\[\[.*?\]\])/g, '"$1"');
 	fileContent += "\n---\n";
 	fileContent += `\n# ${article.title}\n`;
-	if (article.summary) {
+	if (summaryMarkdown) {
 		fileContent += "\n---\n";
 		fileContent += "\n## Summary\n";
-		fileContent += `\n${convertHtmlToMarkdown(article.summary, article.url)}\n`;
+		fileContent += `\n${summaryMarkdown}\n`;
 		fileContent += "\n---\n";
 	}
 	fileContent += `\n${article.markdownContent}\n`;
@@ -138,26 +134,12 @@ let article: ReadablePage | undefined;
 try {
 	article = await cache.getArticle(url.toString());
 	if (!article) {
-		article = await clip(url);
+		article = await run(Clipper.use((clipper) => clipper.clip(url)));
 		await cache.insertArticle(article);
 	}
 } catch (err) {
 	event.error(err);
-	let status = 500;
-	if (
-		err instanceof UnsupportedContentTypeError ||
-		err instanceof NonPublicUrlError ||
-		err instanceof ResponseTooLargeError
-	) {
-		status = 422;
-	} else if (err instanceof UpstreamTimeoutError) {
-		status = 504;
-	} else if (
-		err instanceof UpstreamHttpError ||
-		err instanceof UpstreamFetchError
-	) {
-		status = 502;
-	}
+	const status = clipFailureStatus(err);
 	Astro.locals.clipFailure = {
 		status,
 		message: err instanceof Error ? err.message : String(err),
@@ -167,7 +149,14 @@ try {
 
 const plainTextSummary = getPlainTextSummary(article, 1000);
 const ogDescription = getOgDescription(article, 200);
-const markdownContent = generateObsidianContents(article);
+const summaryMarkdown = article.summary
+	? await run(
+			Markdown.use((markdown) =>
+				markdown.fromHtml(article.summary ?? "", article.url),
+			),
+		)
+	: undefined;
+const markdownContent = generateObsidianContents(article, summaryMarkdown);
 const articleHostname = new URL(article.url).hostname;
 const title = article.title ?? `${new Date().toISOString()} Clipping`;
 const obsidianUri = generateObsidianUri(markdownContent, title);
