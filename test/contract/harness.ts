@@ -46,6 +46,12 @@ export const ROOT = resolve(import.meta.dir, "../..");
 export const SECRET_KEY = "sk-contract-must-never-be-logged";
 export const LIMITS = { maxHtmlBytes: 65_536, timeoutMs: 1_000 } as const;
 
+// Teardown runs `podman rm --force --time 2` once per container: the app plus
+// the two copies the suite launches, so the stop graces alone total 6s. Podman
+// can also queue behind another concurrent run's build in the shared image
+// store, and the untag and work-dir removal follow.
+export const TEARDOWN_TIMEOUT_MS = 120_000;
+
 const LEGACY_DATABASE = join(import.meta.dir, "legacy.sqlite3");
 
 // Starting from a file the previous release wrote is what makes the suite an
