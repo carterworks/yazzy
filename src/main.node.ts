@@ -1,16 +1,20 @@
 import { createServer } from "node:http";
 import { NodeDns, NodeHttpServer, NodeRuntime } from "@effect/platform-node";
 import { Effect, Layer } from "effect";
-import { listenOn, Server } from "./app";
+import { listenOn, serveOn } from "./app";
 
-const HttpServerLive = Layer.unwrap(
+const listen = Layer.unwrap(
 	Effect.map(listenOn, ({ port, host }) =>
-		NodeHttpServer.layer(createServer, { port, host }),
+		NodeHttpServer.layerServer(createServer, { port, host }),
 	),
 );
 
 NodeRuntime.runMain(
 	Layer.launch(
-		Server.pipe(Layer.provide(HttpServerLive), Layer.provide(NodeDns.layer)),
+		serveOn(listen).pipe(
+			Layer.provide(
+				Layer.mergeAll(NodeHttpServer.layerHttpServices, NodeDns.layer),
+			),
+		),
 	),
 );

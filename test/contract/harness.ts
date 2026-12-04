@@ -141,6 +141,13 @@ export interface Exchange {
 	id: string | null;
 }
 
+/** Another copy of the app, started by `ContractApp.launch()`. */
+export interface LaunchedApp {
+	readonly port: number;
+	readonly exited: Promise<number>;
+	stop(): void;
+}
+
 export class ContractApp {
 	readonly #logs = new LogSink();
 	readonly #cleanups: (() => void)[] = [];
@@ -149,6 +156,7 @@ export class ContractApp {
 	hasLegacyDb = false;
 	hasLogs = true;
 	workDir = "";
+	launcher: ((port: number) => Omit<LaunchedApp, "port">) | undefined;
 
 	constructor(
 		readonly target: Target,
@@ -206,6 +214,24 @@ export class ContractApp {
 
 	get hasDb(): boolean {
 		return this.dbPath !== undefined;
+	}
+
+	/** Whether `launch()` can start another copy: not for the url target. */
+	get canLaunch(): boolean {
+		return this.launcher !== undefined;
+	}
+
+	/**
+	 * Starts another copy of the app, the way this target runs it, on a free
+	 * loopback port with an empty in-memory database. It writes nothing to
+	 * `lines`, and stops with the suite if the test doesn't stop it first.
+	 */
+	launch(): LaunchedApp {
+		if (!this.launcher) throw new Error("launch() needs canLaunch");
+		const port = freePort();
+		const launched = { port, ...this.launcher(port) };
+		this.onStop(() => launched.stop());
+		return launched;
 	}
 
 	onStop(cleanup: () => void): void {
@@ -353,23 +379,34 @@ async function startProcess(
 	}
 	app.dbPath = join(workDir, "articles.sqlite3");
 	seedLegacyDatabase(app);
-	const port = freePort();
-	const child: Subprocess<"ignore", "pipe", "pipe"> = Bun.spawn(
-		runtime === "bun"
-			? ["bun", "dist/main.bun.js"]
-			: ["node", "dist/main.node.js"],
-		{
-			cwd: ROOT,
-			stdin: "ignore",
-			stdout: "pipe",
-			stderr: "pipe",
-			env: {
-				...hostEnv(),
-				...appEnv(app.fixtures.origin, app.dbPath, port),
+	const spawnApp = (
+		port: number,
+		dbPath: string,
+	): Subprocess<"ignore", "pipe", "pipe"> =>
+		Bun.spawn(
+			runtime === "bun"
+				? ["bun", "dist/main.bun.js"]
+				: ["node", "dist/main.node.js"],
+			{
+				cwd: ROOT,
+				stdin: "ignore",
+				stdout: "pipe",
+				stderr: "pipe",
+				env: {
+					...hostEnv(),
+					...appEnv(app.fixtures.origin, dbPath, port),
+				},
 			},
-		},
-	);
+		);
+	const port = freePort();
+	const child = spawnApp(port, app.dbPath);
 	app.onStop(() => child.kill());
+	app.launcher = (port) => {
+		const launched = spawnApp(port, ":memory:");
+		void new Response(launched.stdout).arrayBuffer();
+		void new Response(launched.stderr).arrayBuffer();
+		return { exited: launched.exited, stop: () => launched.kill() };
+	};
 	app.collect(child.stdout);
 	app.collect(child.stderr);
 	await app.waitUntilServing(`http://127.0.0.1:${port}`, 15_000, child.exited);
@@ -439,6 +476,43 @@ async function startContainer(app: ContractApp, workDir: string) {
 	app.collect(child.stdout);
 	app.collect(child.stderr);
 	await app.waitUntilServing(`http://127.0.0.1:${port}`, 60_000, child.exited);
+	// Published the way a self-hoster's `podman run -p` does, on loopback only,
+	// with the image's own HOST and PORT.
+	app.launcher = (port) => {
+		const name = `yazzy-contract-${process.pid}-${port}`;
+		const {
+			HOST: _host,
+			PORT: _port,
+			...env
+		} = appEnv(app.fixtures.origin, ":memory:", port);
+		const launched = Bun.spawn(
+			[
+				"podman",
+				"run",
+				...policy,
+				"--rm",
+				"--name",
+				name,
+				"--publish",
+				`127.0.0.1:${port}:4321`,
+				"--publish",
+				`[::1]:${port}:4321`,
+				...Object.entries(env).flatMap(([key, value]) => [
+					"--env",
+					`${key}=${value}`,
+				]),
+				image,
+			],
+			{ cwd: ROOT, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+		);
+		return {
+			exited: launched.exited,
+			stop: () => {
+				Bun.spawnSync(["podman", "rm", "--force", "--time", "2", name]);
+				launched.kill();
+			},
+		};
+	};
 }
 
 function startUrl(app: ContractApp) {
