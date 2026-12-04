@@ -20,8 +20,9 @@ import { FixtureServer } from "./fixtures";
  *
  * - `process` (default): `bun run build`, then the server on Bun.
  * - `node`: the same build, run with `node` instead.
- * - `container`: `podman build` the Dockerfile, then run the image on the host
- *   network. CONTRACT_IMAGE skips the build and runs that image instead.
+ * - `container`: `podman build` the Dockerfile under a tag unique to this run,
+ *   then run that image on the host network. CONTRACT_IMAGE skips the build and
+ *   runs that image instead.
  * - `url`: an app already running at CONTRACT_BASE_URL, started with the env
  *   from `appEnv()` and CONTRACT_FIXTURE_PORT fixed. Log assertions need
  *   CONTRACT_LOG_FILE (its stdout) and database ones CONTRACT_DB_PATH; tests
@@ -461,8 +462,15 @@ async function startContainer(app: ContractApp, workDir: string) {
 	const policy = podmanPolicyArgs(workDir);
 	let image = process.env["CONTRACT_IMAGE"];
 	if (!image) {
-		image = "localhost/yazzy-contract:latest";
+		// Concurrent runs share podman's image store, so a fixed tag lets one
+		// run's build replace another's between its build and its run.
+		image = `localhost/yazzy-contract:${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
 		run(["podman", "build", ...policy, "-t", image, "."], "podman build");
+		const built = image;
+		// Untag only, so an image another run still uses keeps its own tag.
+		app.onStop(() => {
+			Bun.spawnSync(["podman", "rmi", built]);
+		});
 	}
 	const dataDir = join(workDir, "data");
 	mkdirSync(dataDir);
