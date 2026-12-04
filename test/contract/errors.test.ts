@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { parseHTML } from "linkedom";
 import { articleHtml, html } from "./fixtures";
 import type { Exchange, Line } from "./harness";
-import { LIMITS, contractApp } from "./harness";
+import { LIMITS, contractApp, testWhen } from "./harness";
 
 const app = await contractApp();
 const encoder = new TextEncoder();
@@ -210,6 +210,8 @@ interface FailureCase {
 	routes?: string[];
 	hitsPerAttempt?: number;
 	after?: (event: Line) => void;
+	/** Connects to this machine's loopback, which a remote app cannot reach. */
+	needsLoopback?: boolean;
 }
 
 const failureCases: FailureCase[] = [
@@ -292,6 +294,7 @@ const failureCases: FailureCase[] = [
 		details: ["Failed to fetch"],
 		errorType: "UpstreamFetchError",
 		level: "error",
+		needsLoopback: true,
 	},
 	{
 		name: "times out a server that never responds",
@@ -331,8 +334,10 @@ const failureCases: FailureCase[] = [
 
 describe("clip failures", () => {
 	for (const testCase of failureCases) {
-		test(
+		testWhen(
+			!testCase.needsLoopback || app.fixtures.onLoopback,
 			testCase.name,
+			"the app must reach this machine's 127.0.0.1 fixtures",
 			async () => {
 				const routes = testCase.routes ?? [];
 				const before = await articleCount();

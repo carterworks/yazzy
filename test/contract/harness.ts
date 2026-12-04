@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import {
 	copyFileSync,
 	existsSync,
@@ -27,7 +27,13 @@ import { FixtureServer } from "./fixtures";
  *   from `appEnv()` and CONTRACT_FIXTURE_PORT fixed. Log assertions need
  *   CONTRACT_LOG_FILE (its stdout) and database ones CONTRACT_DB_PATH; tests
  *   that need what isn't given are skipped. CONTRACT_LEGACY_DB=1 says the
- *   app's database started as a copy of `legacy.sqlite3`.
+ *   app's database started as a copy of `legacy.sqlite3`. For a remote app,
+ *   CONTRACT_FIXTURE_ORIGIN is the tunnel to the fixtures; tests that make the
+ *   app fetch this machine's 127.0.0.1 then skip, because a remote app can't
+ *   reach it (and production refuses private hosts). CONTRACT_CLIP_TIMEOUT_MS
+ *   must match the app's CLIP_TIMEOUT_MS when it is longer than appEnv()'s 1 s,
+ *   and CONTRACT_APP_HAS_BASE_URL=1 marks an app started with BASE_URL, which
+ *   wins over a forwarded Host and so skips the forwarded-origin test.
  *
  * Every target that owns a database starts it from `legacy.sqlite3`, a file
  * written by the current release, so the suite exercises the in-place upgrade.
@@ -44,7 +50,35 @@ export type Target = "process" | "node" | "container" | "url";
 
 export const ROOT = resolve(import.meta.dir, "../..");
 export const SECRET_KEY = "sk-contract-must-never-be-logged";
-export const LIMITS = { maxHtmlBytes: 65_536, timeoutMs: 1_000 } as const;
+export const LIMITS = {
+	maxHtmlBytes: 65_536,
+	// A remote url target fetches fixtures through a tunnel, where 1 s is too
+	// tight. It must match the CLIP_TIMEOUT_MS the app was started with.
+	timeoutMs:
+		process.env["CONTRACT_TARGET"] === "url"
+			? Number(process.env["CONTRACT_CLIP_TIMEOUT_MS"] ?? 1_000)
+			: 1_000,
+} as const;
+
+/**
+ * Registers a test only when `condition` holds, and otherwise registers a
+ * skipped test whose name carries the reason, so a target that can't prove the
+ * behavior says why in its summary.
+ */
+export function testWhen(
+	condition: boolean,
+	name: string,
+	reason: string,
+	fn: () => Promise<void> | void,
+	timeout?: number,
+): void {
+	if (condition) {
+		if (timeout === undefined) test(name, fn);
+		else test(name, fn, timeout);
+		return;
+	}
+	test.skip(`${name} [skipped: ${reason}]`, () => {});
+}
 
 // Teardown runs `podman rm --force --time 2` once per container: the app plus
 // the two copies the suite launches, so the stop graces alone total 6s. Podman
@@ -185,6 +219,8 @@ export class ContractApp {
 	dbPath: string | undefined;
 	hasLegacyDb = false;
 	hasLogs = true;
+	/** Whether the app runs with BASE_URL, which wins over a forwarded origin. */
+	hasBaseUrl = false;
 	workDir = "";
 	launcher: ((port: number) => Omit<LaunchedApp, "port">) | undefined;
 
@@ -557,6 +593,7 @@ function startUrl(app: ContractApp) {
 	app.baseUrl = baseUrl.replace(/\/$/, "");
 	app.dbPath = process.env["CONTRACT_DB_PATH"];
 	app.hasLegacyDb = process.env["CONTRACT_LEGACY_DB"] === "1";
+	app.hasBaseUrl = process.env["CONTRACT_APP_HAS_BASE_URL"] === "1";
 	const logFile = process.env["CONTRACT_LOG_FILE"];
 	app.hasLogs = Boolean(logFile);
 	if (logFile) app.tailLogFile(logFile);

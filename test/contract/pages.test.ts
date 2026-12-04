@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { parseHTML } from "linkedom";
 import { articleHtml, html, prose } from "./fixtures";
-import { contractApp } from "./harness";
+import { contractApp, testWhen } from "./harness";
 
 const app = await contractApp();
 const fixtures = app.fixtures;
@@ -134,17 +134,24 @@ describe("the clip page", () => {
 		expect(imageSources).toContain(`${new URL("/asset.png", articleUrl)}`);
 	});
 
-	test("points og:image at the public origin a proxy forwards", async () => {
-		const pathname = "/pages/render/proxied";
-		serve(pathname, { title: "Proxied Article" });
-		const { response, text } = await clip(pathname, "", {
-			headers: { host: "yazzy.example", "x-forwarded-proto": "https" },
-		});
-		expect(response.status).toBe(200);
-		const image = new URL(String(meta(documentOf(text), "og:image")));
-		expect(image.origin).toBe("https://yazzy.example");
-		expect(image.pathname).toBe("/api/og");
-	});
+	// BASE_URL wins over the forwarded Host, so only an app without it can prove
+	// that a proxy's origin reaches og:image.
+	testWhen(
+		!app.hasBaseUrl,
+		"points og:image at the public origin a proxy forwards",
+		"the app runs with BASE_URL, which wins over a forwarded Host",
+		async () => {
+			const pathname = "/pages/render/proxied";
+			serve(pathname, { title: "Proxied Article" });
+			const { response, text } = await clip(pathname, "", {
+				headers: { host: "yazzy.example", "x-forwarded-proto": "https" },
+			});
+			expect(response.status).toBe(200);
+			const image = new URL(String(meta(documentOf(text), "og:image")));
+			expect(image.origin).toBe("https://yazzy.example");
+			expect(image.pathname).toBe("/api/og");
+		},
+	);
 
 	test("renders a right-to-left article with direction", async () => {
 		const pathname = "/pages/render/rtl";
@@ -189,16 +196,23 @@ describe("the clip page", () => {
 		expect(upstream).toBeDefined();
 	});
 
-	test("treats a scheme-less path as https and reports the fetch failure", async () => {
-		const pathname = "/pages/schemeless/article";
-		const port = new URL(fixtures.origin).port;
-		const { response, text } = await app.request(
-			`/127.0.0.1:${port}${pathname}`,
-		);
-		// The fixture only speaks http, so https fails and becomes a bad gateway.
-		expect(response.status).toBe(502);
-		expect(text).toContain("Failure to clip");
-	});
+	// A remote app can't reach this machine's loopback (and production refuses
+	// private hosts), so only a target whose fixtures are on loopback can run it.
+	testWhen(
+		fixtures.onLoopback,
+		"treats a scheme-less path as https and reports the fetch failure",
+		"the app must reach this machine's 127.0.0.1 fixtures",
+		async () => {
+			const pathname = "/pages/schemeless/article";
+			const port = new URL(fixtures.origin).port;
+			const { response, text } = await app.request(
+				`/127.0.0.1:${port}${pathname}`,
+			);
+			// The fixture only speaks http, so https fails and becomes a bad gateway.
+			expect(response.status).toBe(502);
+			expect(text).toContain("Failure to clip");
+		},
+	);
 
 	test("redirects to the home page when the URL cannot be parsed", async () => {
 		const { response, text } = await app.request("/http://a:bad");

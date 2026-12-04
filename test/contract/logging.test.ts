@@ -182,7 +182,7 @@ describe("wide events", () => {
 			"http.response.status_code": 200,
 			"http.response.body_bytes": exchange.body.byteLength,
 			"cache.hit": false,
-			"clip.host": "127.0.0.1",
+			"clip.host": new URL(app.fixtures.origin).hostname,
 			"clip.content_type": "text/html",
 		});
 
