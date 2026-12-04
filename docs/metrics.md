@@ -76,3 +76,28 @@ out Workers. Wasm never scans system fonts, so no setting is needed. On Bun, the
 container runtime, its memory after the images is within 3% of native (281 vs
 272 MB). Node holds more wasm memory (548 vs 308 MB). The native dependency is
 removed.
+
+## Step 7: own HTTP server, no Astro (commit 28e1aa5)
+
+Same machine and settings as step 2, medians of three runs. Bun ran `bun --smol dist/main.bun.js`, Node 24.22.2 ran `node dist/main.node.js`, once with V8's defaults and once with `--max-old-space-size=256`.
+
+| Metric                             | Bun `--smol` | Node    | Node, 256 MB heap |
+| :--------------------------------- | :----------- | :------ | :---------------- |
+| Startup to first answer            | 383 ms       | 867 ms  | 879 ms            |
+| Idle RSS after startup             | 107 MB       | 184 MB  | 175 MB            |
+| Peak RSS during 200 uncached clips | 285 MB       | 548 MB  | 365 MB            |
+| RSS right after the clips          | 261 MB       | 480 MB  | 353 MB            |
+| RSS 5 s later                      | 144 MB       | 464 MB  | 354 MB            |
+| Uncached clip, mean                | 36 ms        | 45 ms   | 45 ms             |
+| Cached clip, p50                   | 9.9 ms       | 12.6 ms | 12.5 ms           |
+| Cached clip, p95                   | 12.1 ms      | 19.5 ms | 19.8 ms           |
+| First OG image                     | 89 ms        | 108 ms  | 101 ms            |
+| OG image, p50                      | 32 ms        | 27 ms   | 28 ms             |
+| OG image, p95                      | 41 ms        | 38 ms   | 34 ms             |
+| RSS after the OG images            | 227 MB       | 550 MB  | 395 MB            |
+
+**The container keeps running Bun**, as step 2 chose. It starts in less than half Node's time, serves cached clips about a fifth faster, and uses less memory at every point; Node with V8's defaults still holds 550 MB after the OG images, over half of Fly's 1 GB. Node renders OG images a few milliseconds faster, which doesn't change the choice.
+
+Against step 2 on Bun, peak RSS fell from 319 MB to 285 MB and settled RSS from 181 MB to 144 MB, below the Astro baseline's 172 MB. Idle RSS rose from 92 MB to 107 MB. Every service is built before the first answer, and since step 2 they include step 4's wasm renderer and its fonts, which added 9 MB of idle RSS when step 4 measured them. Startup to first answer, which always included opening the database, went from 412 ms to 383 ms.
+
+The image built from the `Dockerfile` went from 696 MB (commit c3c77fc, the last with Astro) to 397 MB: it no longer installs build tools, and it carries production dependencies only. Each server bundle in `dist/` is about 160 KB.
