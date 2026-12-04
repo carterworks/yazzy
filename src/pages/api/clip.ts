@@ -5,5 +5,6 @@ export const GET: APIRoute = async ({ request }) => {
 	if (!url) {
 		return new Response(`Value '${url}' is not a valid URL`, { status: 400 });
 	}
-	return Response.redirect(`/${url}`);
+	// Response.redirect needs an absolute URL on Node, and the Location stays relative.
+	return new Response(null, { status: 302, headers: { Location: `/${url}` } });
 };
