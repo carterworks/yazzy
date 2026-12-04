@@ -47,7 +47,9 @@
               pkgs.sqlite-interactive
               pkgs.gh
               pkgs.podman
-            ];
+            ]
+            # The contract suite renders pages in it; nixpkgs builds it for Linux only.
+            ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.chromium;
           };
         }
       );

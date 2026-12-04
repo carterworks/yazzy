@@ -27,6 +27,12 @@ import { FixtureServer } from "./fixtures";
  */
 
 export type Line = Record<string, unknown>;
+
+const BROWSER =
+	process.env["CONTRACT_CHROMIUM"] ??
+	Bun.which("chromium") ??
+	Bun.which("chromium-browser") ??
+	Bun.which("google-chrome");
 export type Target = "process" | "container" | "url";
 
 export const ROOT = resolve(import.meta.dir, "../..");
@@ -125,6 +131,7 @@ export class ContractApp {
 	baseUrl = "";
 	dbPath: string | undefined;
 	hasLogs = true;
+	workDir = "";
 
 	constructor(
 		readonly target: Target,
@@ -138,6 +145,43 @@ export class ContractApp {
 	/** Every line the app has written so far, JSON or not. */
 	get output(): string {
 		return this.#logs.raw.join("\n");
+	}
+
+	/** Whether `render()` can run: needs Chromium on PATH or CONTRACT_CHROMIUM. */
+	get hasBrowser(): boolean {
+		return BROWSER !== undefined;
+	}
+
+	/**
+	 * The page as a browser shows it once its scripts have run and settled,
+	 * serialized as HTML. Use it for anything the page loads after the first
+	 * response (like the AI summary), so tests don't depend on how it's loaded.
+	 */
+	async render(path: string): Promise<string> {
+		if (!BROWSER) throw new Error("render() needs Chromium; check hasBrowser");
+		const child = Bun.spawn(
+			[
+				BROWSER,
+				"--headless",
+				"--disable-gpu",
+				"--no-sandbox",
+				"--no-first-run",
+				`--user-data-dir=${mkdtempSync(join(this.workDir, "browser-"))}`,
+				"--virtual-time-budget=10000",
+				"--dump-dom",
+				this.url(path),
+			],
+			{ stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+		);
+		const [dom, errors, exitCode] = await Promise.all([
+			new Response(child.stdout).text(),
+			new Response(child.stderr).text(),
+			child.exited,
+		]);
+		if (exitCode !== 0) {
+			throw new Error(`Chromium exited with ${exitCode}:\n${errors}`);
+		}
+		return dom;
 	}
 
 	get hasDb(): boolean {
@@ -372,6 +416,7 @@ async function boot(): Promise<ContractApp> {
 	const app = new ContractApp(target, fixtures);
 	app.onStop(() => fixtures.stop());
 	const workDir = mkdtempSync(join(tmpdir(), "yazzy-contract-"));
+	app.workDir = workDir;
 	app.onStop(() => rmSync(workDir, { recursive: true, force: true }));
 	try {
 		if (target === "process") await startProcess(app, workDir);
