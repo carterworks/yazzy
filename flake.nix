@@ -46,6 +46,7 @@
               pkgs.flyctl
               pkgs.sqlite-interactive
               pkgs.gh
+              pkgs.podman
             ];
           };
         }

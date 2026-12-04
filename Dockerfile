@@ -3,7 +3,7 @@
 # The one place Bun's version is pinned; the Nix dev shell reads it too.
 # Change it with scripts/update-bun.sh, which also updates nix/bun-hashes.json.
 ARG BUN_VERSION=1.4.5
-FROM oven/bun:${BUN_VERSION} AS base
+FROM docker.io/oven/bun:${BUN_VERSION} AS base
 
 LABEL fly_launch_runtime="Bun"
 
