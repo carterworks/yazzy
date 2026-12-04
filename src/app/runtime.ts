@@ -9,6 +9,7 @@ import { OgImage } from "../services/og-image";
 import { PublicFetch } from "../services/public-fetch";
 import { Summarizer } from "../services/summarizer";
 import { AppConfig } from "./AppConfig";
+import { Observability } from "./observability";
 
 // Astro's Node adapter is the entrypoint until it is retired, so the platform
 // layer lives here for now; it moves to main.node.ts and main.bun.ts then.
@@ -26,6 +27,7 @@ export const AppLayer = Layer.mergeAll(
 	),
 	OgImage.layer,
 	Summarizer.layer,
+	Observability,
 ).pipe(Layer.provideMerge(Layer.mergeAll(AppConfig.layer, Platform)));
 
 /** The one runtime the server runs its effects in, built on first use. */

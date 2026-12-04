@@ -90,6 +90,17 @@ yazzy writes one JSON line per request to stdout (a "wide event") with the route
 
 Incoming `x-request-id` or W3C `traceparent` headers are reused as the request ID, and every response carries it back in `X-Request-Id`.
 
+### Tracing
+
+yazzy can also send OpenTelemetry traces, metrics and logs to any OTLP/HTTP collector. Nothing is sent unless you set an endpoint and name `otlp` as the exporter of each signal you want:
+
+```sh
+OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318
+OTEL_TRACES_EXPORTER=otlp
+```
+
+Each request is an `http.request` span (under the caller's `traceparent`, so its trace ID matches the log's `trace.id`), with child spans for the steps the wide event times. Spans don't carry query strings either. The other standard variables, such as `OTEL_EXPORTER_OTLP_HEADERS`, are read too.
+
 ### Clipping limits
 
 yazzy only fetches public internet addresses, follows at most 20 redirects, and gives up on pages that are too slow or too large. Refused pages are logged with `error.type` `ResponseTooLargeError` (422, with `clip.content_length` when the site declares one) or `UpstreamTimeoutError` (504, with `clip.fetch_ms`), so you can tell when a limit is too tight.

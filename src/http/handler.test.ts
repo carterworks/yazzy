@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { Layer, Tracer } from "effect";
+import { ConfigProvider, Layer, Tracer } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import { version } from "../../package.json" with { type: "json" };
 import { AppLayer } from "../app/runtime";
@@ -153,5 +153,52 @@ describe("request spans", () => {
 		} finally {
 			await web.dispose();
 		}
+	});
+});
+
+describe("OTLP export", () => {
+	test("sends the request's spans to the configured collector", async () => {
+		const received: { path: string; body: string }[] = [];
+		const collector = Bun.serve({
+			port: 0,
+			async fetch(request) {
+				received.push({
+					path: new URL(request.url).pathname,
+					body: await request.text(),
+				});
+				return Response.json({});
+			},
+		});
+		const otel = ConfigProvider.layerAdd(
+			ConfigProvider.fromEnv({
+				env: {
+					OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${collector.port}`,
+					OTEL_TRACES_EXPORTER: "otlp",
+				},
+			}),
+			{ asPrimary: true },
+		);
+		const web = HttpRouter.toWebHandler(
+			HttpApp.pipe(Layer.provideMerge(AppLayer), Layer.provide(otel)),
+			{ disableLogger: true },
+		);
+		const traceId = "fedcba9876543210fedcba9876543210";
+		try {
+			const response = await web.handler(
+				new Request("http://localhost/api/article-count", {
+					headers: { traceparent: `00-${traceId}-0123456789abcdef-01` },
+				}),
+			);
+			await response.text();
+		} finally {
+			await web.dispose();
+			await collector.stop();
+		}
+
+		const traces = received.filter(({ path }) => path === "/v1/traces");
+		expect(traces.length).toBeGreaterThan(0);
+		const sent = traces.map(({ body }) => body).join("\n");
+		expect(sent).toContain('"http.request"');
+		expect(sent).toContain(traceId);
 	});
 });
