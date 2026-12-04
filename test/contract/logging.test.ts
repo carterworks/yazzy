@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import pkg from "../../package.json" with { type: "json" };
-import { contractApp, SECRET_KEY, waitFor } from "./harness";
+import { contractApp, SECRET_KEY, testWhen, waitFor } from "./harness";
 
 const app = await contractApp();
 const VERSION = pkg.version;
@@ -264,26 +264,7 @@ describe("wide events", () => {
 		);
 	});
 
-	logged("logs service.start, and only JSON lines once serving", async () => {
-		const start = await waitFor(
-			() => app.lines.find((line) => line["event"] === "service.start"),
-			"the service.start event",
-			5000,
-			() => app.output,
-		);
-
-		expectIsoTimestamp(start["ts"]);
-		expect(start).toMatchObject({
-			level: "info",
-			"service.name": "yazzy",
-			"service.version": VERSION,
-			"log.level": "info",
-		});
-		expect(typeof start["process.runtime.name"]).toBe("string");
-		expect(String(start["process.runtime.name"]).length).toBeGreaterThan(0);
-		expect(typeof start["process.runtime.version"]).toBe("string");
-		expect(String(start["process.runtime.version"]).length).toBeGreaterThan(0);
-
+	async function expectJsonOnlyOutput(): Promise<void> {
 		const nonEmpty = () =>
 			app.output.split("\n").filter((line) => line.trim() !== "");
 		for (const line of nonEmpty()) {
@@ -305,7 +286,41 @@ describe("wide events", () => {
 		for (const line of nonEmpty().slice(before)) {
 			expect(() => JSON.parse(line)).not.toThrow();
 		}
-	});
+	}
+
+	testWhen(
+		app.target !== "url",
+		"logs service.start, and only JSON lines once serving",
+		"the app was already serving, so its service.start line was written before the suite started",
+		async () => {
+			const start = await waitFor(
+				() => app.lines.find((line) => line["event"] === "service.start"),
+				"the service.start event",
+				5000,
+				() => app.output,
+			);
+
+			expectIsoTimestamp(start["ts"]);
+			expect(start).toMatchObject({
+				level: "info",
+				"service.name": "yazzy",
+				"service.version": VERSION,
+				"log.level": "info",
+			});
+			expect(typeof start["process.runtime.name"]).toBe("string");
+			expect(String(start["process.runtime.name"]).length).toBeGreaterThan(0);
+			expect(typeof start["process.runtime.version"]).toBe("string");
+			expect(String(start["process.runtime.version"]).length).toBeGreaterThan(
+				0,
+			);
+
+			await expectJsonOnlyOutput();
+		},
+	);
+
+	if (app.target === "url") {
+		logged("only appends JSON lines once serving", expectJsonOnlyOutput);
+	}
 });
 
 describe("privacy", () => {
