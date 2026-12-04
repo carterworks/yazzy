@@ -194,3 +194,39 @@ describe("the clip page", () => {
 		expect(text).toBe("");
 	});
 });
+
+describe.if(app.hasBrowser)("clipped article safety", () => {
+	test("never runs scripts or event handlers from the clipped page", async () => {
+		const pathname = "/pages/safety/active-content";
+		const mark = (how: string) =>
+			`document.documentElement.dataset.clippedXss='${how}'`;
+		serve(pathname, {
+			title: "Active Content Article",
+			body: `<p>${prose}</p>
+				<p>Tail <img src="/missing.png" onerror="${mark("onerror")}">
+				<a href="javascript:${mark("href")}">link</a>
+				<span onmouseover="${mark("mouseover")}">hover</span></p>
+				<script>${mark("script")}</script>
+				<svg><script>${mark("svg")}</script></svg>
+				<iframe srcdoc="<script>parent.${mark("iframe")}</script>"></iframe>`,
+		});
+
+		const dom = await app.render(fixtures.clipPath(pathname));
+		const { document } = parseHTML(dom);
+		expect(document.querySelector("main article")?.textContent).toContain(
+			"Tail",
+		);
+		expect(dom).not.toContain("data-clipped-xss");
+		const article = document.querySelector("main article");
+		for (const element of Array.from(article?.querySelectorAll("*") ?? [])) {
+			for (const name of element.getAttributeNames()) {
+				expect(name.startsWith("on")).toBe(false);
+			}
+		}
+		expect(
+			Array.from(article?.querySelectorAll("a") ?? []).map((a) =>
+				a.getAttribute("href"),
+			),
+		).not.toContainEqual(expect.stringMatching(/^javascript:/i));
+	});
+});
