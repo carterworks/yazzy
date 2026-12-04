@@ -326,9 +326,7 @@ describe("privacy", () => {
 		expect(app.output).not.toContain(marker);
 	});
 
-	// Known bug: upstream errors embed the full URL, query string included, in
-	// error.message and error.stack. Flip to a plain test once it's fixed.
-	test.failing("does not log query strings for a failed clip", async () => {
+	logged("does not log query strings for a failed clip", async () => {
 		const marker = "query-secret-value-failure";
 		app.fixtures.route(
 			"/logging/signed-404",

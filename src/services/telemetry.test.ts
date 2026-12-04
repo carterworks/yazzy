@@ -266,6 +266,30 @@ describe("errors", () => {
 		}
 	});
 
+	test("query strings in error messages, stacks and causes are redacted", async () => {
+		const cause = new Error("GET https://a.test/x?token=cause-secret failed");
+		const response = await serve(async () => {
+			event.error(
+				new UpstreamBrokeError(
+					"Failed to fetch https://a.test/page?sig=message-secret&b=2#top: 404",
+					{ cause },
+				),
+			);
+			return new Response("bad", { status: 502 });
+		});
+		await response.text();
+		const logged = JSON.stringify(requestEvents()[0]);
+		for (const secret of ["message-secret", "cause-secret", "b=2"]) {
+			expect(logged).not.toContain(secret);
+		}
+		expect(requestEvents()[0]?.["error.message"]).toBe(
+			"Failed to fetch https://a.test/page?[redacted]#top: 404",
+		);
+		expect(String(requestEvents()[0]?.["error.stack"])).toContain(
+			"https://a.test/page?[redacted]#top",
+		);
+	});
+
 	test("non-Error throwables are still described", async () => {
 		const response = await serve(async () => {
 			event.error("plain string failure");

@@ -124,25 +124,33 @@ function write(level: Level, record: Fields): void {
 
 // ---------- errors ----------
 
+// Errors often quote the URL they failed on, and query strings can carry
+// tokens or signatures, so they never reach the logs.
+const URL_QUERY = /(\b[a-z][a-z\d+.-]*:\/\/[^\s?#"'<>]*)\?[^\s#"'<>]*/gi;
+
+function redact(text: string): string {
+	return text.replace(URL_QUERY, "$1?[redacted]");
+}
+
 function describeError(err: unknown): Fields {
 	if (!(err instanceof Error)) {
 		return {
 			"error.type": err === null ? "null" : typeof err,
-			"error.message": String(err),
+			"error.message": redact(String(err)),
 		};
 	}
 	const described: Fields = {
 		"error.type": err.name || err.constructor.name,
-		"error.message": err.message,
+		"error.message": redact(err.message),
 	};
-	if (err.stack) described["error.stack"] = err.stack;
+	if (err.stack) described["error.stack"] = redact(err.stack);
 	const causes: { type: string; message: string }[] = [];
 	let cause: unknown = err.cause;
 	while (cause !== undefined && causes.length < 5) {
 		causes.push(
 			cause instanceof Error
-				? { type: cause.name, message: cause.message }
-				: { type: typeof cause, message: String(cause) },
+				? { type: cause.name, message: redact(cause.message) }
+				: { type: typeof cause, message: redact(String(cause)) },
 		);
 		cause = cause instanceof Error ? cause.cause : undefined;
 	}
