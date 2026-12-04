@@ -1,8 +1,8 @@
 ---
-import { AI_ENABLED } from "../services/ai";
+import { run } from "../app/runtime";
 import { applyLocalDirections } from "../services/article-locale";
 import { cache } from "../services/cache";
-import { summarize } from "../services/summarizer";
+import { Summarizer } from "../services/summarizer";
 import { event } from "../services/telemetry";
 
 interface Props {
@@ -11,11 +11,12 @@ interface Props {
 
 const { url } = Astro.props;
 
+const summarizer = await run(Summarizer);
 let summary: string | null = null;
 let error: string | null = null;
 let language = "";
 
-if (AI_ENABLED) {
+if (summarizer.enabled) {
 	try {
 		const article = await cache.getArticle(url);
 		language = article?.language ?? "";
@@ -26,7 +27,7 @@ if (AI_ENABLED) {
 			summary = article.summary;
 		} else if (article.textContent) {
 			// Generate summary if we have text content
-			summary = await summarize(article.textContent);
+			summary = await run(summarizer.summarize(article.textContent));
 			if (summary) {
 				await cache.addSummary(url, summary);
 			}

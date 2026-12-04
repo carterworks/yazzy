@@ -6,6 +6,7 @@ import { Database } from "../db/Database";
 import { Clipper } from "../services/clipper";
 import { Markdown } from "../services/markdown";
 import { PublicFetch } from "../services/public-fetch";
+import { Summarizer } from "../services/summarizer";
 import { AppConfig } from "./AppConfig";
 
 // Astro's Node adapter is the entrypoint until it is retired, so the platform
@@ -22,6 +23,7 @@ export const AppLayer = Layer.mergeAll(
 	Clipper.layer.pipe(
 		Layer.provideMerge(Layer.mergeAll(PublicFetch.layer, Markdown.layer)),
 	),
+	Summarizer.layer,
 ).pipe(Layer.provideMerge(Layer.mergeAll(AppConfig.layer, Platform)));
 
 /** The one runtime the server runs its effects in, built on first use. */
