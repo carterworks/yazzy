@@ -555,6 +555,7 @@ async function boot(): Promise<ContractApp> {
 	}
 	const fixtures = new FixtureServer(
 		Number(process.env["CONTRACT_FIXTURE_PORT"] ?? 0),
+		process.env["CONTRACT_FIXTURE_ORIGIN"],
 	);
 	// The AI endpoint fails by default; tests that need a summary route it.
 	fixtures.routePrefix("/ai/", () =>

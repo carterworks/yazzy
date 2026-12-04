@@ -49,8 +49,14 @@ export class FixtureServer {
 	readonly #routes: Route[] = [];
 	readonly #server: Server<undefined>;
 	readonly requests: Request[] = [];
+	readonly #publicOrigin: string | undefined;
 
-	constructor(port = 0) {
+	/**
+	 * `publicOrigin` is where an app that can't reach this machine's loopback,
+	 * such as one deployed to Fly, finds the server through a tunnel.
+	 */
+	constructor(port = 0, publicOrigin?: string) {
+		this.#publicOrigin = publicOrigin?.replace(/\/$/, "");
 		this.#server = Bun.serve({
 			port,
 			hostname: "127.0.0.1",
@@ -64,7 +70,12 @@ export class FixtureServer {
 	}
 
 	get origin(): string {
-		return `http://127.0.0.1:${this.#server.port}`;
+		return this.#publicOrigin ?? `http://127.0.0.1:${this.#server.port}`;
+	}
+
+	/** Whether the app reaches these fixtures on loopback rather than through a tunnel. */
+	get onLoopback(): boolean {
+		return this.#publicOrigin === undefined;
 	}
 
 	route(pathname: string, handle: Handler): void {
@@ -80,7 +91,7 @@ export class FixtureServer {
 		return `${this.origin}${pathname}${query}`;
 	}
 
-	/** The yazzy path that clips a fixture page: `/http://127.0.0.1:<port>/<name>`. */
+	/** The yazzy path that clips a fixture page, such as `/http://127.0.0.1:<port>/<name>`. */
 	clipPath(pathname: string, query = ""): string {
 		return `/${this.url(pathname, query)}`;
 	}
