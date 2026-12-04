@@ -36,16 +36,17 @@ Bun's version is pinned once, as `BUN_VERSION` in the `Dockerfile`, and the dev 
 
 All commands are run from the root of the project, from a terminal:
 
-| Command                           | Action                                                 |
-| :-------------------------------- | :----------------------------------------------------- |
-| `bun install`                     | Installs dependencies                                  |
-| `bun run dev`                     | Builds the css and starts a reloading dev server       |
-| `bun run css`                     | Builds just the css                                    |
-| `bun run build`                   | Builds a production-ready archive into ./dist          |
-| `bun run check`                   | Format and lint the project                            |
-| `bun run test`                    | Runs the unit tests                                    |
-| `bun run test:contract`           | Runs the contract tests against a production build     |
-| `bun run test:contract:container` | Runs the contract tests against the `Dockerfile` image |
+| Command                           | Action                                                     |
+| :-------------------------------- | :--------------------------------------------------------- |
+| `bun install`                     | Installs dependencies                                      |
+| `bun run dev`                     | Builds the css and starts a reloading dev server           |
+| `bun run css`                     | Builds just the css                                        |
+| `bun run build`                   | Builds a production-ready archive into ./dist              |
+| `bun run check`                   | Format and lint the project                                |
+| `bun run test`                    | Runs the unit tests                                        |
+| `bun run test:contract`           | Runs the contract tests against a production build         |
+| `bun run test:contract:container` | Runs the contract tests against the `Dockerfile` image     |
+| `bun run test:contract:node`      | Runs the contract tests against a production build on Node |
 
 ## Contract tests
 
@@ -54,6 +55,7 @@ All commands are run from the root of the project, from a terminal:
 | `CONTRACT_TARGET`   | Runs                                                                                                                                                                                                                                   |
 | :------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `process` (default) | `bun run build`, then the server as a `bun` process. `CONTRACT_SKIP_BUILD=1` reuses `dist/`                                                                                                                                            |
+| `node`              | The same build, run with `node`, so the app stays runtime-neutral                                                                                                                                                                      |
 | `container`         | `podman build` of the `Dockerfile`, then the image on the host network. `CONTRACT_IMAGE=<ref>` runs an existing image instead                                                                                                          |
 | `url`               | A server you started at `CONTRACT_BASE_URL` with the env from `appEnv()` in `test/contract/harness.ts` and `CONTRACT_FIXTURE_PORT`. Set `CONTRACT_LOG_FILE` (its stdout) and `CONTRACT_DB_PATH` to include the log and database checks |
 

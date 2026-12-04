@@ -10,6 +10,7 @@
 		"test": "bun test",
 		"test:contract": "bun test --preload ./test/contract/setup.ts ./test/contract",
 		"test:contract:container": "CONTRACT_TARGET=container bun run test:contract",
+		"test:contract:node": "CONTRACT_TARGET=node bun run test:contract",
 		"measure": "bun scripts/measure.ts"
 	},
 	"dependencies": {

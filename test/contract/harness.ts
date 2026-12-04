@@ -17,7 +17,8 @@ import { FixtureServer } from "./fixtures";
  * the JSON lines it writes to stdout, and its SQLite file. CONTRACT_TARGET
  * picks what runs:
  *
- * - `process` (default): `bun run build`, then `bun run dist/server/entry.mjs`.
+ * - `process` (default): `bun run build`, then the server on Bun.
+ * - `node`: the same build, run with `node` instead.
  * - `container`: `podman build` the Dockerfile, then run the image on the host
  *   network. CONTRACT_IMAGE skips the build and runs that image instead.
  * - `url`: an app already running at CONTRACT_BASE_URL, started with the env
@@ -33,7 +34,7 @@ const BROWSER =
 	Bun.which("chromium") ??
 	Bun.which("chromium-browser") ??
 	Bun.which("google-chrome");
-export type Target = "process" | "container" | "url";
+export type Target = "process" | "node" | "container" | "url";
 
 export const ROOT = resolve(import.meta.dir, "../..");
 export const SECRET_KEY = "sk-contract-must-never-be-logged";
@@ -213,11 +214,27 @@ export class ContractApp {
 		this.onStop(this.#logs.tail(path));
 	}
 
-	async waitUntilServing(baseUrl: string, ms: number): Promise<void> {
+	async waitUntilServing(
+		baseUrl: string,
+		ms: number,
+		exited: Promise<number>,
+	): Promise<void> {
+		let exitCode: number | undefined;
+		void exited.then((code) => {
+			exitCode = code;
+		});
 		const deadline = Date.now() + ms;
 		while (Date.now() < deadline) {
+			if (exitCode !== undefined) {
+				throw new Error(
+					`The app exited with code ${exitCode} before serving\n${this.output}`,
+				);
+			}
 			try {
-				await fetch(`${baseUrl}/`, { redirect: "manual" });
+				await fetch(`${baseUrl}/`, {
+					redirect: "manual",
+					signal: AbortSignal.timeout(2000),
+				});
 				this.baseUrl = baseUrl;
 				return;
 			} catch {
@@ -307,14 +324,20 @@ function hostEnv() {
 	return { PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "" };
 }
 
-async function startProcess(app: ContractApp, workDir: string) {
+async function startProcess(
+	app: ContractApp,
+	workDir: string,
+	runtime: "bun" | "node",
+) {
 	if (!process.env["CONTRACT_SKIP_BUILD"]) {
 		run(["bun", "run", "build"], "Build");
 	}
 	app.dbPath = join(workDir, "articles.sqlite3");
 	const port = freePort();
 	const child: Subprocess<"ignore", "pipe", "pipe"> = Bun.spawn(
-		["bun", "run", "dist/server/entry.mjs"],
+		runtime === "bun"
+			? ["bun", "run", "dist/server/entry.mjs"]
+			: ["node", "dist/server/entry.mjs"],
 		{
 			cwd: ROOT,
 			stdin: "ignore",
@@ -329,7 +352,7 @@ async function startProcess(app: ContractApp, workDir: string) {
 	app.onStop(() => child.kill());
 	app.collect(child.stdout);
 	app.collect(child.stderr);
-	await app.waitUntilServing(`http://127.0.0.1:${port}`, 15_000);
+	await app.waitUntilServing(`http://127.0.0.1:${port}`, 15_000, child.exited);
 }
 
 // Without a containers policy (a fresh Nix or CI machine), podman refuses to
@@ -388,7 +411,7 @@ async function startContainer(app: ContractApp, workDir: string) {
 	});
 	app.collect(child.stdout);
 	app.collect(child.stderr);
-	await app.waitUntilServing(`http://127.0.0.1:${port}`, 60_000);
+	await app.waitUntilServing(`http://127.0.0.1:${port}`, 60_000, child.exited);
 }
 
 function startUrl(app: ContractApp) {
@@ -403,7 +426,7 @@ function startUrl(app: ContractApp) {
 
 async function boot(): Promise<ContractApp> {
 	const target = (process.env["CONTRACT_TARGET"] ?? "process") as Target;
-	if (!["process", "container", "url"].includes(target)) {
+	if (!["process", "node", "container", "url"].includes(target)) {
 		throw new Error(`Unknown CONTRACT_TARGET "${target}"`);
 	}
 	const fixtures = new FixtureServer(
@@ -422,7 +445,8 @@ async function boot(): Promise<ContractApp> {
 	app.workDir = workDir;
 	app.onStop(() => rmSync(workDir, { recursive: true, force: true }));
 	try {
-		if (target === "process") await startProcess(app, workDir);
+		if (target === "process") await startProcess(app, workDir, "bun");
+		else if (target === "node") await startProcess(app, workDir, "node");
 		else if (target === "container") await startContainer(app, workDir);
 		else startUrl(app);
 	} catch (err) {
