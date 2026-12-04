@@ -21,6 +21,7 @@
 		"defuddle": "0.19.2",
 		"dompurify": "^3.3.2",
 		"drizzle-orm": "^0.45.1",
+		"effect": "4.2.0",
 		"ipaddr.js": "^2.5.0",
 		"linkedom": "^0.18.12",
 		"sanitize-html": "^2.18.2",
