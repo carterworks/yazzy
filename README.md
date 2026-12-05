@@ -67,6 +67,8 @@ podman build -t yazzy .
 podman run -p 4321:4321 -v yazzy-data:/data -e DB_PATH=/data/articles.sqlite3 yazzy
 ```
 
+Distribution packages normally install `/etc/containers/policy.json`, but a podman from Nix does not, and then it fails with `config file not found: no policy.json file found`. For rootless podman, create `~/.config/containers/policy.json` containing `{"default":[{"type":"insecureAcceptAnything"}]}`; root reads `/etc/containers/policy.json`. `insecureAcceptAnything` accepts unsigned images, so use it only on a host that ships no policy. `podman build` also takes `--signature-policy <file>`, but `alchemy.run.ts` does not pass one, so the `selfhost` stage on that podman needs the policy file.
+
 `HOST` (default `::`, every IPv4 and IPv6 address) and `PORT` (default `4321`) pick where it listens. An existing database from an older release is upgraded in place on startup. Set `AI_API_KEY` to turn on summaries and `BASE_URL` if links should use a different public origin than the request's.
 
 Or let [Alchemy](https://alchemy.run) build and run that container. `alchemy.run.ts` keeps the database in `./data` on the host and its own state in `.alchemy/`:
