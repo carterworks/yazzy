@@ -60,6 +60,8 @@ DB_PATH=./articles.sqlite3 PORT=4321 bun dist/main.bun.js
 # or: DB_PATH=./articles.sqlite3 PORT=4321 node dist/main.node.js
 ```
 
+Without `DB_PATH`, the app keeps articles in memory and loses them on restart.
+
 Or run the image, keeping the database on a volume:
 
 ```sh
