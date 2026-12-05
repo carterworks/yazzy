@@ -1,6 +1,6 @@
 {
 	"name": "yazzy",
-	"version": "0.3.10",
+	"version": "1.0.0",
 	"type": "module",
 	"scripts": {
 		"check": "tsc --noEmit && oxlint --fix && oxfmt",
