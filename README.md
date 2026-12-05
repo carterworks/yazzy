@@ -6,7 +6,7 @@ Named after [Jasnah Kholin](https://coppermind.net/wiki/Jasnah_Kholin), famous h
 
 ## Features
 
-- Extracts the main content from any web article using [Mozilla's Readability](https://github.com/mozilla/readability)
+- Extracts the main content from any web article using [Defuddle](https://github.com/kepano/defuddle)
 - Converts web content to clean Markdown, HTML, or plain text format.
 - Simple URL pattern - just prepend the yazzy URL: "https://yazzy.carter.works/https://example.com".
 - Download articles as Markdown, plain text, or copy to clipboard.
@@ -19,7 +19,7 @@ Named after [Jasnah Kholin](https://coppermind.net/wiki/Jasnah_Kholin), famous h
 
 ## Dev shell
 
-`flake.nix` declares the tools this repo needs: `bun` (the same version Fly builds with), `flyctl`, `sqlite3` and `gh`.
+`flake.nix` declares the tools this repo needs: `bun` (the same version Fly builds with), `node` 24, `podman`, `chromium` (on Linux), `flyctl`, `sqlite3` and `gh`.
 
 ```sh
 nix develop          # enter the shell once
@@ -65,13 +65,15 @@ If the host has IPv6 turned off, `::` cannot bind; set `HOST=0.0.0.0` to listen 
 
 ## Self-hosting
 
-yazzy is one server process with a SQLite file. Build it once, then run it on Bun or Node 24 from the repo root (it reads `public/`, `src/db/migrations`, `src/assets/fonts` and `node_modules` from there):
+yazzy is one server process with a SQLite file. Build it once, then run it on Bun or Node 24 from the repo root, with `public/`, `src/db/migrations`, `src/assets/fonts` and the installed `node_modules` beside `dist/`:
 
 ```sh
 bun install && bun run build
 DB_PATH=./articles.sqlite3 PORT=4321 bun dist/main.bun.js
 # or on Node 24: DB_PATH=./articles.sqlite3 PORT=4321 node dist/main.node.js
 ```
+
+The build marks the app's dependencies external (`--packages=external`), so runtime imports such as `@effect/platform-node` are resolved from `node_modules`; a layout that copies only `dist/` must ship the other paths too.
 
 Bun reads `.env` itself; Node 24 does not. If you keep settings there, add `--env-file=.env` (Node exits when the file is missing), or export the variables first.
 
@@ -97,17 +99,6 @@ DOCKER_BIN=podman bunx alchemy destroy --stage selfhost --yes  # stop and remove
 Leave out `DOCKER_BIN` to use Docker. `HOST`, `PORT`, `AI_API_KEY`, `AI_ENDPOINT`, `BASE_URL` and the `LOG_*` and `CLIP_*` settings reach the container when they are set in the shell or in `.env`. Of the `OTEL_*` settings, only `OTEL_TRACES_EXPORTER`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` reach it; the stage does not forward the others, such as `OTEL_METRICS_EXPORTER` and `OTEL_LOGS_EXPORTER`. `SELFHOST_PORT` publishes a different host port, `SELFHOST_DATA_DIR` moves the database directory, and `SELFHOST_HOST_NETWORK=true` puts the container on the host network instead of publishing a port.
 
 The `fly` stage runs the same image on Fly: the `yazzy` App, one shared-cpu-1x Machine with 1 GB in `sjc` that stops when idle, and the `article_cache_fork` volume at `/mnt/article_cache`. It needs `FLY_API_TOKEN` and keeps its state in the Cloudflare state store of your Alchemy profile (or `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in CI). It adopts the App made by `fly launch` and refuses any plan that would replace or delete it. A stage named `fly-<name>` deploys a separate App, `yazzy-fly-<name>`, with its own volume and local state, and `alchemy destroy` removes it. `AI_API_KEY` and `OTEL_EXPORTER_OTLP_HEADERS` stay in the App's Fly secrets (`flyctl secrets set`), which Fly hands to the Machine; the stage never reads them. Other settings reach the Machine as plain env only when they are set where `alchemy deploy` runs: `DB_PATH`, `BASE_URL`, `AI_ENDPOINT`, `LOG_LEVEL`, `LOG_FORMAT`, `LOG_MEMORY_INTERVAL_MS`, `CLIP_MAX_HTML_BYTES`, `CLIP_TIMEOUT_MS`, `OTEL_TRACES_EXPORTER`, `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`. For the production `fly` stage, set `DB_PATH` and `BASE_URL` as Fly secrets and leave them out of the deploy environment; if you set them there, the stage also passes them as plain env. A `fly-<name>` App starts with no secrets, so set `AI_API_KEY` with `flyctl secrets set` for it, and set `DB_PATH` and `BASE_URL` there or in the deploy environment. The stage does not forward `CLIP_ALLOW_PRIVATE_HOSTS` or the other `OTEL_*` settings, such as `OTEL_METRICS_EXPORTER` and `OTEL_LOGS_EXPORTER`. `HOST` and `PORT` keep their defaults. `YAZZY_LOCAL_STATE=true` plans `fly` against local state without contacting Cloudflare.
-
-### Upgrading from the Astro version
-
-If you ran the Astro release:
-
-- Start it with `bun dist/main.bun.js` or `bun run start`, or `node dist/main.node.js` on Node 24, adding `--env-file=.env` if you keep settings there. The old `bun dist/server/entry.mjs` is gone.
-- Delete the old `dist/` before building; `bun run build` does not clean it, so `dist/server/entry.mjs` would stay.
-- The default bind address is now `::`; it was `0.0.0.0`.
-- A custom layout that copies only `dist/` must also ship `public/`, `src/db/migrations`, `src/assets/fonts` and the installed `node_modules`. The build marks the app's dependencies external (`--packages=external`), so runtime imports such as `@effect/platform-node` are resolved from `node_modules` rather than bundled into `dist/`.
-- `bun run preview` is gone.
-- Keep the same `DB_PATH`. The existing SQLite file is upgraded in place: its articles stay available, and the first start adds an `effect_sql_migrations` table. Back the file up first.
 
 ## Contract tests
 
