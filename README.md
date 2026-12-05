@@ -36,19 +36,19 @@ Bun's version is pinned once, as `BUN_VERSION` in the `Dockerfile`, and the dev 
 
 All commands are run from the root of the project, from a terminal:
 
-| Command                           | Action                                                     |
-| :-------------------------------- | :--------------------------------------------------------- |
-| `bun install`                     | Installs dependencies                                      |
-| `bun run dev`                     | Builds the css and starts a reloading dev server           |
-| `bun run build:css`               | Builds just the css, into `public/styles.min.css`          |
-| `bun run build`                   | Builds the css and the Bun and Node servers into `dist/`   |
-| `bun run start`                   | Runs the built server on Bun                               |
-| `bun run start:node`              | Runs the built server on Node                              |
-| `bun run check`                   | Type-checks, lints and formats the project                 |
-| `bun run test`                    | Runs the unit tests                                        |
-| `bun run test:contract`           | Runs the contract tests against a production build         |
-| `bun run test:contract:container` | Runs the contract tests against the `Dockerfile` image     |
-| `bun run test:contract:node`      | Runs the contract tests against a production build on Node |
+| Command                           | Action                                                                |
+| :-------------------------------- | :-------------------------------------------------------------------- |
+| `bun install`                     | Installs dependencies                                                 |
+| `bun run dev`                     | Builds the css and starts a reloading dev server                      |
+| `bun run build:css`               | Builds just the css, into `public/styles.min.css`                     |
+| `bun run build`                   | Builds the css to `public/styles.min.css` and both servers to `dist/` |
+| `bun run start`                   | Runs the built server on Bun                                          |
+| `bun run start:node`              | Runs the built server on Node                                         |
+| `bun run check`                   | Type-checks, lints and formats the project                            |
+| `bun run test`                    | Runs the unit tests                                                   |
+| `bun run test:contract`           | Runs the contract tests against a production build                    |
+| `bun run test:contract:container` | Runs the contract tests against the `Dockerfile` image                |
+| `bun run test:contract:node`      | Runs the contract tests against a production build on Node            |
 
 ## Self-hosting
 
