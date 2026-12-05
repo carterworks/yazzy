@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { contractApp, firstAnswer } from "./harness";
+import { contractApp, firstAnswer, testWhen } from "./harness";
 
 const app = await contractApp();
 
 describe("starting up", () => {
-	test.if(app.hasDb)(
+	testWhen(
+		app.staleSnapshotBeforeStart !== undefined &&
+			app.unrelatedBeforeStart !== undefined,
 		"removes a stale dump without touching unrelated files",
+		"the url target does not own the app's data directory",
 		async () => {
 			expect(app.staleSnapshotBeforeStart).toBeTruthy();
 			expect(app.unrelatedBeforeStart).toBeTruthy();
