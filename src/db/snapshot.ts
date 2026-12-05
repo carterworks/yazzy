@@ -29,15 +29,49 @@ export class NotEnoughSpace extends Schema.TaggedError<NotEnoughSpace>()(
 	{ available: Schema.Number, needed: Schema.Number },
 ) {}
 
+/** The filesystem wouldn't report its free space; the route answers 507. */
+export class FreeSpaceUnknown extends Schema.TaggedError<FreeSpaceUnknown>()(
+	"FreeSpaceUnknown",
+	{},
+) {}
+
 /** Bytes free on the filesystem holding a directory. */
-export type FreeBytes = (directory: string) => Effect.Effect<number>;
+export type FreeBytes = (
+	directory: string,
+) => Effect.Effect<number, FreeSpaceUnknown>;
 
 export const diskFreeBytes: FreeBytes = (directory) =>
 	Effect.tryPromise(() => statfs(directory)).pipe(
 		Effect.map((stats) => Number(stats.bavail) * Number(stats.bsize)),
 		// Refusing is safer than guessing when the platform can't report space.
-		Effect.orElseSucceed(() => 0),
+		Effect.mapError(() => new FreeSpaceUnknown()),
 	);
+
+const SNAPSHOT_PREFIX = ".yazzy-dump-";
+
+/**
+ * Removes copies a previous process left beside the database. Only directories
+ * with our own prefix are touched, so a restart cannot delete anything else.
+ */
+export const sweepStaleSnapshots = Effect.gen(function* () {
+	const { dbPath } = yield* AppConfig;
+	if (dbPath === ":memory:") return;
+	const fs = yield* FileSystem.FileSystem;
+	const path = yield* Path.Path;
+	const directory = path.dirname(path.resolve(dbPath));
+	const entries = yield* fs
+		.readDirectory(directory)
+		.pipe(Effect.orElseSucceed(() => [] as string[]));
+	for (const entry of entries) {
+		if (!entry.startsWith(SNAPSHOT_PREFIX)) continue;
+		const target = path.join(directory, entry);
+		const info = yield* fs
+			.stat(target)
+			.pipe(Effect.orElseSucceed(() => undefined));
+		if (info?.type !== "Directory") continue;
+		yield* fs.remove(target, { recursive: true }).pipe(Effect.ignore);
+	}
+});
 
 // Room for the live database's WAL growth and SQLite's pages while the copy
 // streams. Ten percent of the copy, never less than 16 MiB, covers a small
@@ -104,7 +138,7 @@ const takeSnapshot = (freeBytes: FreeBytes) =>
 		// Beside the database, so a large copy lands on the volume that has room for it.
 		const dir = yield* fs.makeTempDirectory({
 			directory,
-			prefix: ".yazzy-dump-",
+			prefix: SNAPSHOT_PREFIX,
 		});
 		const removeDir = fs.remove(dir, { recursive: true }).pipe(Effect.ignore);
 		const file = path.join(dir, "dump.sqlite3");

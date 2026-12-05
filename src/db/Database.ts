@@ -3,6 +3,7 @@ import { Effect, FileSystem, Layer, Path, Schema } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { AppConfig } from "../app/AppConfig";
 import { log } from "../services/telemetry";
+import { sweepStaleSnapshots } from "./snapshot";
 
 /** drizzle-kit writes the migrations here; Alchemy's database resources read them too. */
 export const MIGRATIONS_DIR = "src/db/migrations";
@@ -90,6 +91,7 @@ const client = Layer.unwrap(
 const ready = Layer.effectDiscard(
 	Effect.gen(function* () {
 		const { dbPath } = yield* AppConfig;
+		yield* sweepStaleSnapshots;
 		const sql = yield* SqlClient;
 		if (dbPath !== ":memory:") yield* sql`PRAGMA journal_mode=WAL`;
 		yield* migrate();

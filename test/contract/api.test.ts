@@ -8,7 +8,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { parseHTML } from "linkedom";
 import { articleHtml, html } from "./fixtures";
 import { contractApp, waitFor } from "./harness";
@@ -105,11 +105,19 @@ function deleteLargeArticle(url: string): void {
 	}
 }
 
-function snapshotDirectories(): string[] {
+/** Everything in the data directory except SQLite's own live-database files. */
+function dataEntries(): string[] {
 	if (!app.dbPath) return [];
-	return readdirSync(dirname(app.dbPath)).filter((name) =>
-		name.startsWith(".yazzy-dump-"),
-	);
+	const database = basename(app.dbPath);
+	const sqliteFiles = new Set([
+		database,
+		`${database}-wal`,
+		`${database}-shm`,
+		`${database}-journal`,
+	]);
+	return readdirSync(dirname(app.dbPath))
+		.filter((name) => !sqliteFiles.has(name))
+		.sort();
 }
 
 function pngHeader(body: Uint8Array) {
@@ -280,13 +288,20 @@ describe("GET /api/db-dump", () => {
 			writeLargeArticle(url, 32 * 1024 * 1024);
 			await clipFixture(`${pathname}-before`, { title: "Before The Dump" });
 			const count = await articleCount();
+			const entriesBefore = dataEntries();
 
-			const gone = (what: string) =>
+			const settled = (what: string) =>
 				waitFor(
-					() => (snapshotDirectories().length === 0 ? true : undefined),
+					() => {
+						const now = dataEntries();
+						return now.length === entriesBefore.length &&
+							now.every((name, index) => name === entriesBefore[index])
+							? true
+							: undefined;
+					},
 					what,
 					10_000,
-					() => snapshotDirectories().join(", "),
+					() => dataEntries().join(", "),
 				);
 
 			try {
@@ -297,7 +312,7 @@ describe("GET /api/db-dump", () => {
 
 				const second = await app.request("/api/db-dump");
 				expect(second.response.status).toBe(503);
-				expect(second.response.headers.get("retry-after")).toMatch(/^\d+$/);
+				expect(second.response.headers.get("retry-after")).toBe("5");
 
 				// The live database keeps taking writes while the dump streams.
 				const clip = await app.request(app.fixtures.clipPath(pathname));
@@ -319,12 +334,12 @@ describe("GET /api/db-dump", () => {
 				}));
 				expect(dump.check).toEqual([{ quick_check: "ok" }]);
 				expect(dump.count).toBe(count);
-				await gone("the completed dump's snapshot to be removed");
+				await settled("the completed dump's snapshot to be removed");
 
 				// The next dump is accepted once the first response has finished.
 				const third = await app.request("/api/db-dump");
 				expect(third.response.status).toBe(200);
-				await gone("the second dump's snapshot to be removed");
+				await settled("the second dump's snapshot to be removed");
 
 				// A client that disconnects mid-download frees the snapshot too.
 				const controller = new AbortController();
@@ -333,11 +348,11 @@ describe("GET /api/db-dump", () => {
 				});
 				expect(abandoned.status).toBe(200);
 				controller.abort();
-				await gone("a disconnected client's snapshot to be removed");
+				await settled("a disconnected client's snapshot to be removed");
 
 				const fourth = await app.request("/api/db-dump");
 				expect(fourth.response.status).toBe(200);
-				await gone("the last dump's snapshot to be removed");
+				await settled("the last dump's snapshot to be removed");
 			} finally {
 				deleteLargeArticle(url);
 			}

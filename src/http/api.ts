@@ -3,6 +3,11 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { ArticleStore } from "../db/ArticleStore";
+import type {
+	DumpBusy,
+	FreeSpaceUnknown,
+	NotEnoughSpace,
+} from "../db/snapshot";
 import { snapshotDatabase } from "../db/snapshot";
 import { OgImage } from "../services/og-image";
 import { event, facet } from "../services/telemetry";
@@ -40,6 +45,28 @@ const articleCount = HttpRouter.add(
 // waiting on a lock a slow reader could hold indefinitely.
 const RETRY_AFTER_SECONDS = "5";
 
+/** The answer a dump that can't start is shown with; only the 500 is unexpected. */
+export const dumpRefusal = (
+	error: DumpBusy | NotEnoughSpace | FreeSpaceUnknown,
+) => {
+	switch (error._tag) {
+		case "DumpBusy":
+			return text("A database dump is already running; retry shortly.", 503, {
+				"Retry-After": RETRY_AFTER_SECONDS,
+			});
+		case "NotEnoughSpace":
+			return text(
+				`Not enough free space for a database dump: need ${error.needed} bytes, have ${error.available}.`,
+				507,
+			);
+		case "FreeSpaceUnknown":
+			return text(
+				"Free space could not be determined, so the database dump was not taken.",
+				507,
+			);
+	}
+};
+
 const dbDump = HttpRouter.add(
 	"GET",
 	"/api/db-dump",
@@ -60,19 +87,9 @@ const dbDump = HttpRouter.add(
 		});
 	}).pipe(
 		Effect.catchTags({
-			DumpBusy: () =>
-				Effect.succeed(
-					text("A database dump is already running; retry shortly.", 503, {
-						"Retry-After": RETRY_AFTER_SECONDS,
-					}),
-				),
-			NotEnoughSpace: (error) =>
-				Effect.succeed(
-					text(
-						`Not enough free space for a database dump: need ${error.needed} bytes, have ${error.available}.`,
-						507,
-					),
-				),
+			DumpBusy: (error) => Effect.succeed(dumpRefusal(error)),
+			NotEnoughSpace: (error) => Effect.succeed(dumpRefusal(error)),
+			FreeSpaceUnknown: (error) => Effect.succeed(dumpRefusal(error)),
 		}),
 		Effect.catch((error) =>
 			Effect.sync(() => {

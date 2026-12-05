@@ -2,6 +2,7 @@ import { Database as BunDatabase } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
@@ -139,6 +140,53 @@ describe("snapshotDatabase", () => {
 			);
 
 			expect(error).toBeInstanceOf(DumpBusy);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("releases the guard after refusing a dump for space", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "yazzy-snapshot-refused-"));
+		try {
+			const dbPath = join(dir, "articles.sqlite3");
+			const error = await runWith(
+				testDatabase(dbPath),
+				Effect.gen(function* () {
+					yield* insert;
+					const refused = yield* Effect.flip(
+						snapshotDatabase(() => Effect.succeed(0)),
+					);
+					const next = yield* snapshotDatabase(() =>
+						Effect.succeed(Number.MAX_SAFE_INTEGER),
+					);
+					yield* next.remove;
+					return refused;
+				}),
+			);
+
+			expect(error).toBeInstanceOf(NotEnoughSpace);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("removes a stale snapshot directory when the database starts", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "yazzy-snapshot-stale-"));
+		const stale = join(dir, ".yazzy-dump-stale");
+		const unrelated = join(dir, "unrelated.txt");
+		const prefixedFile = join(dir, ".yazzy-dump-not-a-directory");
+		try {
+			mkdirSync(stale);
+			writeFileSync(join(stale, "dump.sqlite3"), "stale");
+			writeFileSync(unrelated, "keep");
+			writeFileSync(prefixedFile, "keep");
+
+			await runWith(testDatabase(join(dir, "articles.sqlite3")), Effect.void);
+
+			expect(existsSync(stale)).toBe(false);
+			expect(readFileSync(unrelated, "utf8")).toBe("keep");
+			expect(existsSync(prefixedFile)).toBe(true);
+			expect(existsSync(join(dir, "articles.sqlite3"))).toBe(true);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
