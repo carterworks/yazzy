@@ -19,7 +19,7 @@ Named after [Jasnah Kholin](https://coppermind.net/wiki/Jasnah_Kholin), famous h
 
 ## Dev shell
 
-`flake.nix` declares the tools this repo needs: `bun` (the same version Fly builds with), `flyctl`, `sqlite3` and `gh`.
+`flake.nix` declares the tools this repo needs: `bun` (the same version Fly builds with), `node` 24, `podman`, `chromium` (on Linux), `flyctl`, `sqlite3` and `gh`.
 
 ```sh
 nix develop          # enter the shell once
