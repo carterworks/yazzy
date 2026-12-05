@@ -1,5 +1,59 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { ResponseTooLargeError, UpstreamTimeoutError, clip } from "./clipper";
+import { Cause, Effect, Exit, Layer, Option } from "effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Dns from "effect/net/Dns";
+import {
+	AppConfig,
+	type ClipLimits,
+	DEFAULT_CLIP_LIMITS,
+} from "../app/AppConfig";
+import type { ReadablePage } from "../types";
+import {
+	Clipper,
+	ResponseTooLargeError,
+	UpstreamTimeoutError,
+	clipFailureStatus,
+} from "./clipper";
+import { Markdown } from "./markdown";
+import { PublicFetch } from "./public-fetch";
+
+interface Options {
+	readonly fetch?: typeof globalThis.fetch;
+	readonly limits?: Partial<ClipLimits>;
+}
+
+/** Clips with the real services, rejecting with the clip's own error as the app sees it. */
+async function clip(url: URL, options: Options = {}): Promise<ReadablePage> {
+	const config = Layer.succeed(
+		AppConfig,
+		AppConfig.of({
+			dbPath: ":memory:",
+			aiApiKey: Option.none(),
+			aiEndpoint: Option.none(),
+			baseUrl: Option.none(),
+			clip: {
+				...DEFAULT_CLIP_LIMITS,
+				allowPrivateHosts: [],
+				...options.limits,
+			},
+		}),
+	);
+	const dns = Dns.layerStatic({}).pipe(Layer.orDie);
+	const layer = Clipper.layer.pipe(
+		Layer.provide(Layer.mergeAll(PublicFetch.layer, Markdown.layer)),
+		Layer.provide(Layer.mergeAll(config, dns, FetchHttpClient.layer)),
+	);
+	const exit = await Effect.runPromiseExit(
+		Clipper.use((clipper) => clipper.clip(url)).pipe(
+			Effect.provide(layer),
+			options.fetch
+				? Effect.provideService(FetchHttpClient.Fetch, options.fetch)
+				: (self) => self,
+		),
+	);
+	if (Exit.isSuccess(exit)) return exit.value;
+	throw Cause.squash(exit.cause);
+}
 
 const prose =
 	"This is the article text used to verify extraction and locale handling. ".repeat(
@@ -9,19 +63,14 @@ const prose =
 async function clipHtml(html: string) {
 	// A public IP literal skips DNS, which the public-address check would need.
 	const url = new URL("https://93.184.215.14/article");
-	const originalFetch = globalThis.fetch;
-	globalThis.fetch = (async (input: RequestInfo | URL) => {
+	const fetch = (async (input: RequestInfo | URL) => {
 		const requestedUrl = input instanceof Request ? input.url : String(input);
 		if (requestedUrl !== url.toString()) {
 			throw new Error("Unexpected network request during extraction test");
 		}
 		return new Response(html, { headers: { "content-type": "text/html" } });
-	}) as typeof fetch;
-	try {
-		return await clip(url);
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
+	}) as typeof globalThis.fetch;
+	return clip(url, { fetch });
 }
 
 describe("clip article locale", () => {
@@ -97,8 +146,7 @@ test("clipping refuses non-public addresses", async () => {
 test("clipping resolves relative links against the redirected URL", async () => {
 	const start = "https://93.184.215.14/goto";
 	const final = "https://93.184.215.15/news/article";
-	const originalFetch = globalThis.fetch;
-	globalThis.fetch = (async (input: RequestInfo | URL) => {
+	const fetch = (async (input: RequestInfo | URL) => {
 		const requestedUrl = input instanceof Request ? input.url : String(input);
 		if (requestedUrl === start) {
 			return new Response(null, { status: 302, headers: { location: final } });
@@ -107,18 +155,12 @@ test("clipping resolves relative links against the redirected URL", async () => 
 			`<html><head><title>Article</title></head><body><article><h1>Article</h1><p>${prose}<a href="/related">Related</a></p><img src="photo.jpg"></article></body></html>`,
 			{ headers: { "content-type": "text/html" } },
 		);
-	}) as typeof fetch;
-	try {
-		const article = await clip(new URL(start));
-		expect(article.htmlContent).toContain(
-			'href="https://93.184.215.15/related"',
-		);
-		expect(article.htmlContent).toContain(
-			'src="https://93.184.215.15/news/photo.jpg"',
-		);
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
+	}) as typeof globalThis.fetch;
+	const article = await clip(new URL(start), { fetch });
+	expect(article.htmlContent).toContain('href="https://93.184.215.15/related"');
+	expect(article.htmlContent).toContain(
+		'src="https://93.184.215.15/news/photo.jpg"',
+	);
 });
 
 describe("clip limits", () => {
@@ -128,9 +170,6 @@ describe("clip limits", () => {
 	let chunks = 0;
 
 	beforeAll(() => {
-		process.env["CLIP_ALLOW_PRIVATE_HOSTS"] = "localhost";
-		process.env["CLIP_TIMEOUT_MS"] = "300";
-		process.env["CLIP_MAX_HTML_BYTES"] = "100000";
 		server = Bun.serve({
 			hostname: "localhost",
 			port: 0,
@@ -175,41 +214,39 @@ describe("clip limits", () => {
 
 	afterAll(() => {
 		server.stop(true);
-		for (const name of [
-			"CLIP_ALLOW_PRIVATE_HOSTS",
-			"CLIP_TIMEOUT_MS",
-			"CLIP_MAX_HTML_BYTES",
-		]) {
-			Reflect.deleteProperty(process.env, name);
-		}
 	});
 
-	const at = (path: string) =>
-		new URL(`http://localhost:${server.port}${path}`);
+	const limits = {
+		allowPrivateHosts: ["localhost"],
+		timeoutMs: 300,
+		maxHtmlBytes: 100_000,
+	};
+	const limited = (path: string) =>
+		clip(new URL(`http://localhost:${server.port}${path}`), { limits });
 
 	test("gives up on a server that never responds", async () => {
-		await expect(clip(at("/no-response"))).rejects.toBeInstanceOf(
+		await expect(limited("/no-response")).rejects.toBeInstanceOf(
 			UpstreamTimeoutError,
 		);
 	});
 
 	test("gives up on a body that stops arriving", async () => {
-		await expect(clip(at("/stalled-body"))).rejects.toBeInstanceOf(
+		await expect(limited("/stalled-body")).rejects.toBeInstanceOf(
 			UpstreamTimeoutError,
 		);
 	});
 
 	test("refuses a declared size over the limit before reading it", async () => {
-		await expect(clip(at("/declared-too-large"))).rejects.toBeInstanceOf(
+		await expect(limited("/declared-too-large")).rejects.toBeInstanceOf(
 			ResponseTooLargeError,
 		);
-		await expect(clip(at("/declared-too-large"))).rejects.toThrow(
+		await expect(limited("/declared-too-large")).rejects.toThrow(
 			"declares 200000 bytes",
 		);
 	});
 
 	test("stops reading a body that streams past the limit", async () => {
-		await expect(clip(at("/streamed-too-large"))).rejects.toBeInstanceOf(
+		await expect(limited("/streamed-too-large")).rejects.toBeInstanceOf(
 			ResponseTooLargeError,
 		);
 		// Without an explicit cancel the stream stays open until the timeout or GC.
@@ -220,7 +257,7 @@ describe("clip limits", () => {
 	});
 
 	test("still clips pages within the limits", async () => {
-		const article = await clip(at("/article"));
+		const article = await limited("/article");
 		expect(article.title).toBe("Article");
 	});
 });
@@ -237,4 +274,23 @@ test.each([
 		`<html><head><title>Article</title><meta property="article:published_time" content="${value}"></head><body><article><h1>Article</h1><time datetime="${value}">${value}</time><p>${prose}</p></article></body></html>`,
 	);
 	expect(article.published?.toISOString()).toBe(expected);
+});
+
+describe("clipFailureStatus", () => {
+	test.each([
+		["NonPublicUrlError", 422],
+		["UnsupportedContentTypeError", 422],
+		["ResponseTooLargeError", 422],
+		["UpstreamTimeoutError", 504],
+		["UpstreamHttpError", 502],
+		["UpstreamFetchError", 502],
+		["ExtractionError", 500],
+	])("maps %s to %d", (tag, status) => {
+		expect(clipFailureStatus({ _tag: tag })).toBe(status);
+	});
+
+	test("maps anything else to 500", () => {
+		expect(clipFailureStatus(new TypeError("boom"))).toBe(500);
+		expect(clipFailureStatus(undefined)).toBe(500);
+	});
 });

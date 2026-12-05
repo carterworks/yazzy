@@ -1,0 +1,207 @@
+import {
+	afterAll,
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	spyOn,
+	test,
+} from "bun:test";
+import { BunDns, BunHttpServer } from "@effect/platform-bun";
+import { ConfigProvider, Layer, Tracer } from "effect";
+import * as HttpRouter from "effect/http/HttpRouter";
+import { version } from "../../package.json" with { type: "json" };
+import { AppLayer } from "../app/AppLayer";
+import { HttpApp } from "./HttpApp";
+
+const webHandler = <A>(extra: Layer.Layer<A> = Layer.empty as Layer.Layer<A>) =>
+	HttpRouter.toWebHandler(
+		HttpApp.pipe(
+			Layer.provideMerge(AppLayer),
+			Layer.provideMerge(
+				Layer.mergeAll(BunHttpServer.layerHttpServices, BunDns.layer),
+			),
+			Layer.provideMerge(extra),
+		),
+		{ disableLogger: true },
+	);
+
+const app = webHandler();
+afterAll(() => app.dispose());
+
+type Line = Record<string, unknown>;
+
+let lines: Line[] = [];
+let consoleSpy: ReturnType<typeof spyOn>;
+
+beforeEach(() => {
+	lines = [];
+	consoleSpy = spyOn(console, "log").mockImplementation((value: unknown) => {
+		lines.push(JSON.parse(String(value)));
+	});
+});
+
+afterEach(() => {
+	consoleSpy.mockRestore();
+});
+
+const requestEvents = () => lines.filter((l) => l["event"] === "http.request");
+
+const get = (path: string, headers?: Record<string, string>) =>
+	app.handler(new Request(`http://localhost${path}`, { headers }));
+
+describe("the Effect router", () => {
+	test("answers with the common headers and writes one wide event", async () => {
+		const response = await get("/api/article-count", {
+			"user-agent": "router-test/1.0",
+		});
+		const body = await response.text();
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("content-type")).toBe("text/plain");
+		expect(Number.parseInt(body, 10)).toBeGreaterThanOrEqual(0);
+		expect(response.headers.get("x-yazzy-version")).toBe(version);
+		expect(response.headers.get("x-response-time")).toMatch(/^\d+(\.\d+)?ms$/);
+		const id = response.headers.get("x-request-id");
+		expect(id).toMatch(/^[\da-f]{16}$/);
+
+		expect(requestEvents()).toHaveLength(1);
+		expect(requestEvents()[0]).toMatchObject({
+			level: "info",
+			outcome: "ok",
+			"request.id": id,
+			"http.request.method": "GET",
+			"http.route": "/api/article-count",
+			"url.path": "/api/article-count",
+			"user_agent.original": "router-test/1.0",
+			"http.response.status_code": 200,
+			"http.response.body_bytes": body.length,
+		});
+	});
+
+	test("redirects /api/clip without logging the query string", async () => {
+		const marker = "router-secret-marker";
+		const response = await get(
+			`/api/clip?url=${encodeURIComponent(`https://example.test/a?sig=${marker}`)}`,
+		);
+
+		expect(response.status).toBe(302);
+		expect(response.headers.get("location")).toBe(
+			`/https://example.test/a?sig=${marker}`,
+		);
+		expect(requestEvents()[0]?.["url.path"]).toBe("/api/clip");
+		expect(JSON.stringify(lines)).not.toContain(marker);
+	});
+
+	test("records cache facets from the store on the route's fiber", async () => {
+		const response = await get(
+			`/api/og?url=${encodeURIComponent("https://example.test/never")}`,
+		);
+
+		expect(response.status).toBe(404);
+		expect(await response.text()).toBe("Article not found");
+		const [event] = requestEvents();
+		expect(event).toMatchObject({ "cache.hit": false, outcome: "ok" });
+		expect(typeof event?.["cache.lookup_ms"]).toBe("number");
+	});
+
+	test("sends the db-dump with its length and records the snapshot", async () => {
+		const response = await get("/api/db-dump");
+		expect(response.status).toBe(200);
+		const body = new Uint8Array(await response.arrayBuffer());
+		expect(Number(response.headers.get("content-length"))).toBe(
+			body.byteLength,
+		);
+		expect(new TextDecoder().decode(body.slice(0, 15))).toBe("SQLite format 3");
+		const [event] = requestEvents();
+		expect(event).toMatchObject({
+			outcome: "ok",
+			"http.route": "/api/db-dump",
+			"http.response.body_bytes": body.byteLength,
+			"dump.bytes": body.byteLength,
+			"dump.source": "memory",
+		});
+		expect(typeof event?.["dump.snapshot_ms"]).toBe("number");
+	});
+});
+
+describe("request spans", () => {
+	test("open http.request under the caller's trace, with phase spans and no query", async () => {
+		const spans: Tracer.NativeSpan[] = [];
+		const tracer = Tracer.make({
+			span(options) {
+				const span = new Tracer.NativeSpan(options);
+				spans.push(span);
+				return span;
+			},
+		});
+		const web = webHandler(Layer.succeed(Tracer.Tracer, tracer));
+		try {
+			const traceId = "0123456789abcdef0123456789abcdef";
+			const response = await web.handler(
+				new Request(
+					`http://localhost/api/og?url=${encodeURIComponent("https://example.test/x")}&note=hush-marker`,
+					{ headers: { traceparent: `00-${traceId}-0123456789abcdef-01` } },
+				),
+			);
+			await response.text();
+
+			const root = spans.find((span) => span.name === "http.request");
+			expect(root?.traceId).toBe(traceId);
+			expect(root?.kind).toBe("server");
+			expect(root?.attributes.get("http.route")).toBe("/api/og");
+			expect(root?.attributes.get("http.response.status_code")).toBe(404);
+			expect(spans.map((span) => span.name)).toContain("cache.lookup");
+			for (const span of spans) {
+				expect(span.attributes.has("url.query")).toBe(false);
+				expect(JSON.stringify([...span.attributes])).not.toContain("hush");
+			}
+		} finally {
+			await web.dispose();
+		}
+	});
+});
+
+describe("OTLP export", () => {
+	test("sends the request's spans to the configured collector", async () => {
+		const received: { path: string; body: string }[] = [];
+		const collector = Bun.serve({
+			port: 0,
+			async fetch(request) {
+				received.push({
+					path: new URL(request.url).pathname,
+					body: await request.text(),
+				});
+				return Response.json({});
+			},
+		});
+		const otel = ConfigProvider.layerAdd(
+			ConfigProvider.fromEnv({
+				env: {
+					OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${collector.port}`,
+					OTEL_TRACES_EXPORTER: "otlp",
+				},
+			}),
+			{ asPrimary: true },
+		);
+		const web = webHandler(otel);
+		const traceId = "fedcba9876543210fedcba9876543210";
+		try {
+			const response = await web.handler(
+				new Request("http://localhost/api/article-count", {
+					headers: { traceparent: `00-${traceId}-0123456789abcdef-01` },
+				}),
+			);
+			await response.text();
+		} finally {
+			await web.dispose();
+			await collector.stop();
+		}
+
+		const traces = received.filter(({ path }) => path === "/v1/traces");
+		expect(traces.length).toBeGreaterThan(0);
+		const sent = traces.map(({ body }) => body).join("\n");
+		expect(sent).toContain('"http.request"');
+		expect(sent).toContain(traceId);
+	});
+});

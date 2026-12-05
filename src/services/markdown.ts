@@ -21,4 +21,21 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-export { createMarkdownContent as default } from "defuddle/node";
+import { createMarkdownContent } from "defuddle/node";
+import { Context, Effect, Layer } from "effect";
+
+export class Markdown extends Context.Service<
+	Markdown,
+	{
+		/** Converts article HTML to Markdown, resolving links against `url`. */
+		readonly fromHtml: (html: string, url: string) => Effect.Effect<string>;
+	}
+>()("yazzy/Markdown") {
+	static readonly layer = Layer.succeed(
+		Markdown,
+		Markdown.of({
+			fromHtml: (html, url) =>
+				Effect.sync(() => createMarkdownContent(html, url)),
+		}),
+	);
+}

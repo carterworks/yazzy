@@ -46,7 +46,12 @@
               pkgs.flyctl
               pkgs.sqlite-interactive
               pkgs.gh
-            ];
+              pkgs.podman
+              # The contract suite also runs the app on Node, to keep it runtime-neutral.
+              pkgs.nodejs_24
+            ]
+            # The contract suite renders pages in it; nixpkgs builds it for Linux only.
+            ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.chromium;
           };
         }
       );

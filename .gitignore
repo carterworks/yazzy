@@ -1,6 +1,8 @@
 # build output
 dist/
-# generated types
+# Alchemy's local state for the selfhost stage
+.alchemy/
+# left in older checkouts by Astro, which linting would otherwise scan
 .astro/
 
 # dependencies
@@ -25,9 +27,14 @@ pnpm-debug.log*
 
 # databases
 *.sqlite*
+# the contract suite upgrades this committed database from the previous release
+!test/contract/legacy.sqlite3
 
 # tailwindcss output
 *.min.css
 
 # direnv
 .direnv/
+
+# the selfhost stage's database
+/data/

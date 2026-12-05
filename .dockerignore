@@ -11,3 +11,6 @@ dist/
 .oxlintrc.json
 .oxfmtrc.json
 fly.toml
+.alchemy
+alchemy.run.ts
+data

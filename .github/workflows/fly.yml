@@ -2,19 +2,28 @@ name: Fly Deploy
 on:
   push:
     branches:
-      - main # change to main if needed
+      - main
 
 env:
+  CI: true
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
   FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-  FLY_REGION: sjc
-  FLY_ORG: personal
 
 jobs:
   deploy:
     name: Deploy app
     runs-on: ubuntu-latest
-    concurrency: deploy-group # optional: ensure only one action runs at a time
+    # Alchemy's Fly provider takes no lease across whole deploys, so two runs
+    # must never reconcile the same Machine at once.
+    concurrency: deploy-group
     steps:
       - uses: actions/checkout@v4
-      - uses: superfly/flyctl-actions/setup-flyctl@master
-      - run: flyctl deploy --remote-only
+      - name: Read the Bun version the Dockerfile pins
+        id: bun
+        run: echo "version=$(sed -n 's/^ARG BUN_VERSION=//p' Dockerfile)" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
+      - run: bun install --frozen-lockfile
+      - run: bunx alchemy deploy --stage fly --yes --no-input

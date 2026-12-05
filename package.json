@@ -1,38 +1,52 @@
 {
 	"name": "yazzy",
-	"version": "0.3.10",
+	"version": "1.0.0",
 	"type": "module",
 	"scripts": {
 		"check": "tsc --noEmit && oxlint --fix && oxfmt",
-		"dev": "bun --bun astro dev",
-		"build": "bun --bun astro build && mkdir -p dist/src/db/migrations/meta && cp -r src/db/migrations/ dist/src/db/migrations/",
-		"preview": "bun --bun astro preview"
+		"build:css": "tailwindcss -i src/static/styles.css -o public/styles.min.css --minify",
+		"build": "bun run build:css && bun build src/main.bun.ts --target=bun --packages=external --outdir=dist && bun build src/main.node.ts --target=node --packages=external --outdir=dist",
+		"dev": "bun run build:css && NODE_ENV=development bun --watch src/main.bun.ts",
+		"start": "bun --smol dist/main.bun.js",
+		"start:node": "node dist/main.node.js",
+		"test": "bun test",
+		"test:contract": "bun test --preload ./test/contract/setup.ts ./test/contract",
+		"test:contract:container": "CONTRACT_TARGET=container bun run test:contract",
+		"test:contract:node": "CONTRACT_TARGET=node bun run test:contract",
+		"measure": "bun scripts/measure.ts"
 	},
 	"dependencies": {
-		"@astrojs/node": "^10.0.1",
-		"@openrouter/sdk": "^0.9.11",
-		"@resvg/resvg-js": "^2.6.2",
-		"@tailwindcss/vite": "^4.2.1",
-		"astro": "^6.0.4",
+		"@effect/platform-bun": "4.2.0",
+		"@effect/platform-node": "4.2.0",
+		"@effect/sql-libsql": "4.2.0",
+		"@takumi-rs/core": "2.22.1",
+		"@takumi-rs/wasm": "2.22.1",
 		"defuddle": "0.19.2",
-		"dompurify": "^3.3.2",
-		"drizzle-orm": "^0.45.1",
+		"effect": "4.2.0",
+		"hono": "^4.13.23",
 		"ipaddr.js": "^2.5.0",
 		"linkedom": "^0.18.12",
-		"satori": "^0.25.0",
-		"tailwindcss": "^4.2.1",
-		"turndown": "^7.2.2",
-		"typescript": "^5.9.3",
-		"zod": "^4.3.6"
+		"sanitize-html": "^2.18.2",
+		"turndown": "^7.2.2"
 	},
 	"devDependencies": {
+		"@alchemy.run/cloudflare": "2.0.0-beta.88",
+		"@alchemy.run/docker": "2.0.0-beta.88",
+		"@alchemy.run/fly": "2.0.0-beta.88",
+		"@tailwindcss/cli": "^4.2.1",
 		"@types/bun": "^1.4.5",
-		"@types/dompurify": "^3.2.0",
+		"@types/pngjs": "6.0.5",
+		"@types/sanitize-html": "^2.16.2",
 		"@types/turndown": "^5.0.6",
+		"alchemy": "2.0.0-beta.88",
 		"drizzle-kit": "^0.31.9",
+		"drizzle-orm": "^0.45.1",
 		"lefthook": "^2.1.2",
 		"oxfmt": "0.80.0",
-		"oxlint": "1.95.0"
+		"oxlint": "1.95.0",
+		"pngjs": "7.0.0",
+		"tailwindcss": "^4.2.1",
+		"typescript": "^5.9.3"
 	},
 	"patchedDependencies": {
 		"defuddle@0.19.2": "patches/defuddle@0.19.2.patch"
@@ -40,7 +54,6 @@
 	"trustedDependencies": [
 		"@parcel/watcher",
 		"esbuild",
-		"lefthook",
-		"sharp"
+		"lefthook"
 	]
 }

@@ -1,8 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import convertHtmlToMarkdown from "./markdown";
+import { Effect } from "effect";
+import { Markdown } from "./markdown";
 
 const convert = (html: string) =>
-	convertHtmlToMarkdown(html, "https://example.test/article");
+	Effect.runSync(
+		Markdown.use((markdown) =>
+			markdown.fromHtml(html, "https://example.test/article"),
+		).pipe(Effect.provide(Markdown.layer)),
+	);
 
 describe("HTML table conversion", () => {
 	test("converts each nested table's content only once", () => {

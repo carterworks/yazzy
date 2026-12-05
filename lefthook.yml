@@ -6,7 +6,7 @@ pre-commit:
     typecheck:
       run: bun x tsc --noEmit
     lint:
-      glob: "*.{js,mjs,cjs,jsx,ts,mts,cts,tsx,astro}"
+      glob: "*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"
       run: bun x oxlint --fix {staged_files}
       stage_fixed: true
     format:

@@ -22,13 +22,7 @@ declare module "bun" {
 		NODE_ENV?: string;
 	}
 
-	// Augment Bun namespace to include sqlite and test globals
-	namespace sqlite {
-		export type Database = import("bun:sqlite").Database;
-		export const Database: typeof import("bun:sqlite").Database;
-		export type Statement = import("bun:sqlite").Statement;
-	}
-
+	// Augment Bun namespace to include test globals
 	namespace test {
 		export const describe: typeof import("bun:test").describe;
 		export const it: typeof import("bun:test").it;
@@ -38,34 +32,4 @@ declare module "bun" {
 		export const afterAll: typeof import("bun:test").afterAll;
 		export const afterEach: typeof import("bun:test").afterEach;
 	}
-}
-
-declare namespace App {
-	interface Locals {
-		clipFailure?: { status: number; message: string };
-	}
-}
-
-declare module "astro:middleware" {
-	export function defineMiddleware(
-		fn: (
-			context: {
-				request: Request;
-				locals: App.Locals;
-				params: Record<string, string | undefined>;
-				url: URL;
-				routePattern: string;
-			},
-			next: () => Promise<Response>,
-		) => Promise<Response>,
-	): (
-		context: {
-			request: Request;
-			locals: App.Locals;
-			params: Record<string, string | undefined>;
-			url: URL;
-			routePattern: string;
-		},
-		next: () => Promise<Response>,
-	) => Promise<Response>;
 }

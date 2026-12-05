@@ -5,6 +5,7 @@ import {
 	getArticleUrlFromPath,
 	getOgDescription,
 	getPlainTextSummary,
+	publicOrigin,
 } from "./utils";
 
 function articleWithSummary(summary: string): ReadablePage {
@@ -91,5 +92,66 @@ describe("formatDate", () => {
 
 	test("returns an empty string for an invalid date instead of throwing", () => {
 		expect(formatDate(new Date("19 minutes ago"))).toBe("");
+	});
+});
+
+describe("publicOrigin", () => {
+	const request = (headers: Record<string, string> = {}) =>
+		new Request("http://localhost:4321/https://example.com", { headers });
+
+	test("prefers BASE_URL, keeping only its origin", () => {
+		expect(
+			publicOrigin(
+				request({ host: "evil.test" }),
+				"https://yazzy.carter.works/some/path",
+			),
+		).toBe("https://yazzy.carter.works");
+	});
+
+	test("uses the Host header and X-Forwarded-Proto behind a proxy like Fly's", () => {
+		expect(
+			publicOrigin(
+				request({ host: "yazzy.carter.works", "x-forwarded-proto": "https" }),
+				undefined,
+			),
+		).toBe("https://yazzy.carter.works");
+	});
+
+	test("prefers X-Forwarded-Host, and the first of several forwarded values", () => {
+		expect(
+			publicOrigin(
+				request({
+					host: "internal:8080",
+					"x-forwarded-host": "public.test, internal:8080",
+					"x-forwarded-proto": "https, http",
+				}),
+				undefined,
+			),
+		).toBe("https://public.test");
+	});
+
+	test("keeps a port and an IPv6 host", () => {
+		expect(publicOrigin(request({ host: "127.0.0.1:4321" }), undefined)).toBe(
+			"http://127.0.0.1:4321",
+		);
+		expect(publicOrigin(request({ host: "[::1]:4321" }), undefined)).toBe(
+			"http://[::1]:4321",
+		);
+	});
+
+	test("ignores malformed hosts and protocols", () => {
+		expect(
+			publicOrigin(
+				request({
+					host: "evil.test/<script>",
+					"x-forwarded-proto": "javascript",
+				}),
+				undefined,
+			),
+		).toBe("http://localhost:4321");
+	});
+
+	test("falls back to the request when BASE_URL is not a URL", () => {
+		expect(publicOrigin(request(), "not a url")).toBe("http://localhost:4321");
 	});
 });

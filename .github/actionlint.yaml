@@ -1,0 +1,4 @@
+# actionlint's built-in runner labels predate ubuntu-26.04.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

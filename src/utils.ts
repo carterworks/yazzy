@@ -94,3 +94,41 @@ export function getOgDescription(
 	const lastSpace = truncated.lastIndexOf(" ");
 	return `${truncated.substring(0, lastSpace > 0 ? lastSpace : maxChars)}…`;
 }
+
+const HOST = /^[a-z\d.-]+(:\d{1,5})?$|^\[[a-f\d:.]+\](:\d{1,5})?$/i;
+
+function firstHeader(headers: Headers, name: string): string | undefined {
+	return headers.get(name)?.split(",")[0]?.trim().toLowerCase() || undefined;
+}
+
+/**
+ * The origin users reach yazzy at, for absolute links in pages. BASE_URL wins
+ * when set. Otherwise the request's own Host and X-Forwarded-* headers are
+ * used, since Fly's proxy forwards the public host and sets
+ * X-Forwarded-Proto, and the request URL the server sees is only ever local.
+ */
+export function publicOrigin(
+	request: Pick<Request, "url" | "headers">,
+	baseUrl = process.env["BASE_URL"],
+): string {
+	if (baseUrl) {
+		try {
+			return new URL(baseUrl).origin;
+		} catch {
+			// Fall through to the request; a typo shouldn't take pages down.
+		}
+	}
+	const requestUrl = new URL(request.url);
+	const host =
+		[
+			firstHeader(request.headers, "x-forwarded-host"),
+			firstHeader(request.headers, "host"),
+		].find((candidate) => candidate !== undefined && HOST.test(candidate)) ??
+		requestUrl.host;
+	const forwardedProto = firstHeader(request.headers, "x-forwarded-proto");
+	const protocol =
+		forwardedProto === "https" || forwardedProto === "http"
+			? forwardedProto
+			: requestUrl.protocol.replace(":", "");
+	return `${protocol}://${host}`;
+}

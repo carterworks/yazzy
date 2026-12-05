@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from "node:async_hooks";
+import { Context, Effect, Fiber } from "effect";
 import pkg from "../../package.json" with { type: "json" };
 
 type Scalar = string | number | boolean;
@@ -9,11 +9,13 @@ type Fields = Record<string, unknown>;
 export interface Facet<F> {
 	/** Adds fields to the current request's event as `<facet>.<key>`. */
 	set(fields: Partial<F>): void;
-	/** Runs `fn` and adds its duration to `<facet>.<step>_ms`, even when it throws. */
-	time<T>(step: string, fn: () => T | Promise<T>): Promise<T>;
+	/** Adds the effect's duration to `<facet>.<step>_ms` however it ends, interruption included. */
+	timed(
+		step: string,
+	): <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 }
 
-interface RequestState {
+export interface RequestState {
 	readonly id: string;
 	readonly fields: Map<string, unknown>;
 	error?: unknown;
@@ -46,9 +48,6 @@ const RESERVED_NAMESPACES = new Set([
 	"log",
 ]);
 
-const storage = new AsyncLocalStorage<RequestState>();
-const encoder = new TextEncoder();
-
 function env(name: string): string | undefined {
 	return globalThis.process?.env?.[name];
 }
@@ -78,8 +77,18 @@ function rssBytes(): number | undefined {
 
 const toMb = (bytes: number) => Math.round(bytes / 1048576);
 
+/** The request event of the running fiber. */
+export const CurrentRequest = Context.Reference<RequestState | undefined>(
+	"yazzy/telemetry/CurrentRequest",
+	{ defaultValue: () => undefined },
+);
+
+function current(): RequestState | undefined {
+	return Fiber.getCurrent()?.getRef(CurrentRequest);
+}
+
 function active(): RequestState | undefined {
-	const state = storage.getStore();
+	const state = current();
 	return state && !state.done ? state : undefined;
 }
 
@@ -124,25 +133,33 @@ function write(level: Level, record: Fields): void {
 
 // ---------- errors ----------
 
+// Errors often quote the URL they failed on, and query strings can carry
+// tokens or signatures, so they never reach the logs.
+const URL_QUERY = /(\b[a-z][a-z\d+.-]*:\/\/[^\s?#"'<>]*)\?[^\s#"'<>]*/gi;
+
+function redact(text: string): string {
+	return text.replace(URL_QUERY, "$1?[redacted]");
+}
+
 function describeError(err: unknown): Fields {
 	if (!(err instanceof Error)) {
 		return {
 			"error.type": err === null ? "null" : typeof err,
-			"error.message": String(err),
+			"error.message": redact(String(err)),
 		};
 	}
 	const described: Fields = {
 		"error.type": err.name || err.constructor.name,
-		"error.message": err.message,
+		"error.message": redact(err.message),
 	};
-	if (err.stack) described["error.stack"] = err.stack;
+	if (err.stack) described["error.stack"] = redact(err.stack);
 	const causes: { type: string; message: string }[] = [];
 	let cause: unknown = err.cause;
 	while (cause !== undefined && causes.length < 5) {
 		causes.push(
 			cause instanceof Error
-				? { type: cause.name, message: cause.message }
-				: { type: typeof cause, message: String(cause) },
+				? { type: cause.name, message: redact(cause.message) }
+				: { type: typeof cause, message: redact(String(cause)) },
 		);
 		cause = cause instanceof Error ? cause.cause : undefined;
 	}
@@ -181,8 +198,8 @@ function ensureStarted(): void {
 	proc.on("uncaughtExceptionMonitor", (err) => {
 		processEvent("fatal", "process.uncaught_exception", err);
 	});
-	// The Node adapter already keeps the process alive on unhandled rejections,
-	// so listening here doesn't change behaviour; it just ties them to a request.
+	// Listening also keeps one stray rejection from taking the server down, as the
+	// old Node adapter did, and ties it to the request it came from.
 	proc.on("unhandledRejection", (reason) => {
 		const state = active();
 		if (state) recordError(state, reason);
@@ -212,7 +229,7 @@ function processEvent(level: Level, name: string, err: unknown): void {
 		ts: new Date().toISOString(),
 		level,
 		event: name,
-		"request.id": storage.getStore()?.id,
+		"request.id": current()?.id,
 		...describeError(err),
 	});
 }
@@ -222,10 +239,13 @@ function processEvent(level: Level, name: string, err: unknown): void {
 const REQUEST_ID = /^[A-Za-z0-9._:-]{1,64}$/;
 const TRACEPARENT = /^[\da-f]{2}-([\da-f]{32})-[\da-f]{16}-[\da-f]{2}$/;
 
-function requestIds(headers: Headers): { id: string; traceId?: string } {
-	const traceId = headers.get("traceparent")?.trim().match(TRACEPARENT)?.[1];
+function requestIds(header: (name: string) => string | undefined): {
+	id: string;
+	traceId?: string;
+} {
+	const traceId = header("traceparent")?.trim().match(TRACEPARENT)?.[1];
 	const validTraceId = traceId && !/^0+$/.test(traceId) ? traceId : undefined;
-	const incoming = headers.get("x-request-id")?.trim();
+	const incoming = header("x-request-id")?.trim();
 	if (incoming && REQUEST_ID.test(incoming)) {
 		return { id: incoming, traceId: validTraceId };
 	}
@@ -237,6 +257,16 @@ function requestIds(headers: Headers): { id: string; traceId?: string } {
 }
 
 // ---------- public interface ----------
+
+function addDuration(
+	state: RequestState | undefined,
+	key: string,
+	start: number,
+): void {
+	if (!state || state.done) return;
+	const previous = Number(state.fields.get(key) ?? 0);
+	state.fields.set(key, round(previous + performance.now() - start));
+}
 
 /**
  * A domain's own section of the request event. Fields are written as
@@ -256,19 +286,17 @@ export function facet<F extends { [K in keyof F]: Scalar }>(
 				if (value !== undefined) state.fields.set(`${name}.${key}`, value);
 			}
 		},
-		async time(step, fn) {
-			const state = active();
-			const start = performance.now();
-			try {
-				return await fn();
-			} finally {
-				if (state && !state.done) {
-					const key = `${name}.${step}_ms`;
-					const previous = Number(state.fields.get(key) ?? 0);
-					state.fields.set(key, round(previous + performance.now() - start));
-				}
-			}
-		},
+		timed: (step) => (self) =>
+			Effect.suspend(() => {
+				const state = active();
+				const start = performance.now();
+				return self.pipe(
+					Effect.withSpan(`${name}.${step}`),
+					Effect.ensuring(
+						Effect.sync(() => addDuration(state, `${name}.${step}_ms`, start)),
+					),
+				);
+			}),
 	};
 }
 
@@ -296,7 +324,7 @@ function logAt(level: Exclude<Level, "fatal">) {
 			level,
 			event: "log",
 			msg,
-			"request.id": storage.getStore()?.id,
+			"request.id": current()?.id,
 			...extra,
 		});
 	};
@@ -310,31 +338,40 @@ export const log = {
 	error: logAt("error"),
 };
 
-/**
- * Runs one request inside its own wide event and writes that event exactly
- * once: after the response body has streamed, failed, or been abandoned.
- */
-export async function withRequestEvent(
-	request: Request,
-	meta: { route: string },
-	handle: () => Promise<Response>,
-): Promise<Response> {
-	if (storage.getStore()) return handle();
+export interface RequestInfo {
+	readonly method: string;
+	readonly path: string;
+	readonly route: string;
+	readonly header: (name: string) => string | undefined;
+}
+
+/** One request's wide event, from its first byte in to its last byte out. */
+export interface RequestEvent {
+	readonly state: RequestState;
+	readonly id: string;
+	readonly traceId: string | undefined;
+	/** Time since the request began, formatted for X-Response-Time. */
+	elapsed(): string;
+	fail(err: unknown): void;
+	/** Writes the event; only the first call counts. */
+	finish(status: number, bodyBytes: number, aborted?: boolean): void;
+}
+
+export function beginRequest(info: RequestInfo): RequestEvent {
 	ensureStarted();
 
 	const start = performance.now();
 	const rssStart = rssBytes();
-	const { id, traceId } = requestIds(request.headers);
-	const url = new URL(request.url);
-	const userAgent = request.headers.get("user-agent");
+	const { id, traceId } = requestIds(info.header);
+	const userAgent = info.header("user-agent");
 	const state: RequestState = { id, fields: new Map(), done: false };
 
 	const head: Fields = {
 		"request.id": id,
 		"trace.id": traceId,
-		"http.request.method": request.method,
-		"http.route": meta.route,
-		"url.path": url.pathname,
+		"http.request.method": info.method,
+		"http.route": info.route,
+		"url.path": info.path,
 		"user_agent.original": userAgent ? userAgent.slice(0, 256) : undefined,
 	};
 
@@ -374,67 +411,12 @@ export async function withRequestEvent(
 		}
 	};
 
-	let response: Response;
-	try {
-		response = await storage.run(state, handle);
-	} catch (err) {
-		recordError(state, err);
-		finish(500, 0);
-		throw err;
-	}
-
-	const headers = new Headers(response.headers);
-	headers.set("X-Request-Id", id);
-	headers.set("X-Response-Time", `${round(performance.now() - start)}ms`);
-
-	if (!response.body) {
-		finish(response.status, 0);
-		return rebuild(response, null, headers);
-	}
-
-	const reader = response.body.getReader();
-	let bytes = 0;
-	const body = new ReadableStream<Uint8Array>({
-		async pull(controller) {
-			try {
-				const { done, value } = await reader.read();
-				if (done) {
-					controller.close();
-					finish(response.status, bytes);
-					return;
-				}
-				bytes +=
-					typeof value === "string"
-						? encoder.encode(value).byteLength
-						: (value?.byteLength ?? 0);
-				controller.enqueue(value);
-			} catch (err) {
-				recordError(state, err);
-				finish(response.status, bytes);
-				controller.error(err);
-			}
-		},
-		async cancel(reason) {
-			finish(response.status, bytes, true);
-			await reader.cancel(reason);
-		},
-	});
-	return rebuild(response, body, headers);
-}
-
-function rebuild(
-	original: Response,
-	body: ReadableStream<Uint8Array> | null,
-	headers: Headers,
-): Response {
-	const response = new Response(body, {
-		status: original.status,
-		statusText: original.statusText,
-		headers,
-	});
-	// Astro attaches cookies and other state to the Response via symbols.
-	for (const symbol of Object.getOwnPropertySymbols(original)) {
-		Reflect.set(response, symbol, Reflect.get(original, symbol));
-	}
-	return response;
+	return {
+		state,
+		id,
+		traceId,
+		elapsed: () => `${round(performance.now() - start)}ms`,
+		fail: (err) => recordError(state, err),
+		finish,
+	};
 }
