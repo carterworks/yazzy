@@ -61,6 +61,8 @@ All commands are run from the root of the project, from a terminal:
 | `AI_API_KEY`  | unset                          | API key for the AI endpoint; without it, summaries are off              |
 | `AI_ENDPOINT` | `https://openrouter.ai/api/v1` | Base URL for an OpenRouter-compatible API                               |
 
+If the host has IPv6 turned off, `::` cannot bind; set `HOST=0.0.0.0` to listen on IPv4 only.
+
 ## Self-hosting
 
 yazzy is one server process with a SQLite file. Build it once, then run it on Bun or Node 24 from the repo root (it reads `public/`, `src/db/migrations`, `src/assets/fonts` and `node_modules` from there):
