@@ -22,5 +22,5 @@ cpu_kind = 'shared'
 cpus = 1
 
 [mounts]
-source = "article_cache"
+source = "article_cache_fork"
 destination = "/mnt/article_cache"
