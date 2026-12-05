@@ -173,12 +173,13 @@ const fly = (stage: string) =>
 					],
 				},
 			],
-			// The name is the Fly volume group, so production keeps the
-			// `article_cache` volume that `fly launch` made.
+			// The name is the Fly volume group. Production mounts the fork of the
+			// `article_cache` volume that `fly launch` made, because that volume's
+			// host has no capacity left to place a Machine.
 			mounts: [
 				{
 					path: "/mnt/article_cache",
-					name: "article_cache",
+					name: "article_cache_fork",
 					sizeGb: 1,
 					encrypted: true,
 				},
