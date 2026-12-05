@@ -50,6 +50,17 @@ All commands are run from the root of the project, from a terminal:
 | `bun run test:contract:container` | Runs the contract tests against the `Dockerfile` image                |
 | `bun run test:contract:node`      | Runs the contract tests against a production build on Node            |
 
+## Configuration
+
+| Variable      | Default                        | Effect                                                                  |
+| :------------ | :----------------------------- | :---------------------------------------------------------------------- |
+| `HOST`        | `::`                           | Listen address; `::` accepts IPv4 and IPv6 connections                  |
+| `PORT`        | `4321`                         | Port to listen on                                                       |
+| `DB_PATH`     | `:memory:`                     | SQLite file; in memory when unset, so articles do not survive a restart |
+| `BASE_URL`    | the request's origin           | Public origin for generated links                                       |
+| `AI_API_KEY`  | unset                          | API key for the AI endpoint; without it, summaries are off              |
+| `AI_ENDPOINT` | `https://openrouter.ai/api/v1` | Base URL for an OpenRouter-compatible API                               |
+
 ## Self-hosting
 
 yazzy is one server process with a SQLite file. Build it once, then run it on Bun or Node 24 from the repo root (it reads `public/`, `src/db/migrations` and `src/assets/fonts` from there):
@@ -73,7 +84,7 @@ podman run -p 4321:4321 -v yazzy-data:/data -e DB_PATH=/data/articles.sqlite3 ya
 
 Distribution packages normally install `/etc/containers/policy.json`, but a podman from Nix does not, and then it fails with `config file not found: no policy.json file found`. For rootless podman, create `~/.config/containers/policy.json` containing `{"default":[{"type":"insecureAcceptAnything"}]}`; root reads `/etc/containers/policy.json`. `insecureAcceptAnything` accepts unsigned images, so use it only on a host that ships no policy. `podman build` also takes `--signature-policy <file>`, but `alchemy.run.ts` does not pass one, so the `selfhost` stage on that podman needs the policy file.
 
-`HOST` (default `::`, every IPv4 and IPv6 address) and `PORT` (default `4321`) pick where it listens. An existing database from an older release is upgraded in place on startup. Set `AI_API_KEY` to turn on summaries and `BASE_URL` if links should use a different public origin than the request's.
+An existing database from an older release is upgraded in place on startup.
 
 Or let [Alchemy](https://alchemy.run) build and run that container. `alchemy.run.ts` keeps the database in `./data` on the host and its own state in `.alchemy/`:
 
@@ -127,7 +138,6 @@ yazzy writes one JSON line per request to stdout (a "wide event") with the route
 | `LOG_LEVEL`              | `info`                                | `debug`, `info`, `warn`, or `error`               |
 | `LOG_FORMAT`             | `json` (`pretty` under `bun run dev`) | `json` or `pretty`                                |
 | `LOG_MEMORY_INTERVAL_MS` | `60000`                               | How often to log a memory sample; `0` disables it |
-| `AI_ENDPOINT`            | OpenRouter                            | Base URL for an OpenRouter-compatible API         |
 
 Incoming `x-request-id` or W3C `traceparent` headers are reused as the request ID, and every response carries it back in `X-Request-Id`.
 
