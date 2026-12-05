@@ -83,6 +83,10 @@ const og = HttpRouter.add(
 			author: params.get("author") || article.author || null,
 			published: params.get("published") || null,
 			theme: params.get("theme") || "light",
+			direction:
+				article.direction === "rtl" || article.direction === "ltr"
+					? article.direction
+					: null,
 		});
 		return HttpServerResponse.uint8Array(png, {
 			contentType: "image/png",

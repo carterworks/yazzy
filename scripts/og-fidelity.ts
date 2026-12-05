@@ -24,10 +24,15 @@ const normal = {
 	title: "A bundled font OG image",
 	author: "Ada Lovelace",
 	published: "2024-01-02",
-};
+	theme: "light",
+	direction: "ltr",
+} as const;
 const longTitle =
 	"A very long title that keeps going well past the point where the card has room for it, so the renderer has to decide exactly where to put the ellipsis and how the final line should wrap";
 const rtlTitle = "كيف تعرف أن كل شيء يعمل كما ينبغي";
+const persianTitle = "چرا پژوهشگران ۱۲۳۴ ژرفای زندگی را میسنجند؟";
+const hebrewTitle = "איך כותבים כותרת בעברית לכרטיס השיתוף?";
+const mixedTitle = "מדריך ל-Open Graph בעברית";
 
 const cases = [
 	{ name: "light", options: { ...normal, theme: "light" } },
@@ -50,9 +55,71 @@ const cases = [
 	},
 	{
 		name: "rtl-light",
-		options: { ...normal, title: rtlTitle, theme: "light" },
+		options: {
+			...normal,
+			title: rtlTitle,
+			theme: "light",
+			direction: "rtl",
+		},
 	},
-	{ name: "rtl-dark", options: { ...normal, title: rtlTitle, theme: "dark" } },
+	{
+		name: "rtl-dark",
+		options: { ...normal, title: rtlTitle, theme: "dark", direction: "rtl" },
+	},
+	{
+		name: "persian-light",
+		options: {
+			...normal,
+			title: persianTitle,
+			theme: "light",
+			direction: "rtl",
+		},
+	},
+	{
+		name: "persian-dark",
+		options: {
+			...normal,
+			title: persianTitle,
+			theme: "dark",
+			direction: "rtl",
+		},
+	},
+	{
+		name: "hebrew-light",
+		options: {
+			...normal,
+			title: hebrewTitle,
+			theme: "light",
+			direction: "rtl",
+		},
+	},
+	{
+		name: "hebrew-dark",
+		options: {
+			...normal,
+			title: hebrewTitle,
+			theme: "dark",
+			direction: "rtl",
+		},
+	},
+	{
+		name: "mixed-light",
+		options: {
+			...normal,
+			title: mixedTitle,
+			theme: "light",
+			direction: "rtl",
+		},
+	},
+	{
+		name: "mixed-dark",
+		options: {
+			...normal,
+			title: mixedTitle,
+			theme: "dark",
+			direction: "rtl",
+		},
+	},
 ] as const;
 
 const program = Effect.forEach(
