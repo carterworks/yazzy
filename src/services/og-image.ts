@@ -19,6 +19,7 @@ export interface OgImageOptions {
 	readonly author: string | null;
 	readonly published: string | null;
 	readonly theme: string;
+	readonly direction?: "ltr" | "rtl" | null;
 }
 
 // Scissors icon SVG path (from scissors.svg)
@@ -55,10 +56,15 @@ const container = (style: Style, children: TakumiNode[]): TakumiNode => ({
 	children,
 });
 
-const text = (content: string, style: Style): TakumiNode => ({
+const text = (
+	content: string,
+	style: Style,
+	dir?: "ltr" | "rtl",
+): TakumiNode => ({
 	type: "text",
 	text: content,
 	style,
+	...(dir ? { dir } : {}),
 });
 
 const encoder = new TextEncoder();
@@ -77,6 +83,7 @@ export function createOgElement(
 	author: string | null,
 	published: string | null,
 	c: (typeof colors)["light"],
+	direction?: "ltr" | "rtl" | null,
 ): TakumiNode {
 	const byline = [
 		author ? `by ${author}` : "",
@@ -111,14 +118,19 @@ export function createOgElement(
 					justifyContent: "center",
 				},
 				[
-					text(title, {
-						fontSize: "56px",
-						fontFamily: "Source Serif",
-						fontWeight: 600,
-						color: c.text,
-						lineHeight: 1.2,
-						maxWidth: "1000px",
-					}),
+					text(
+						title,
+						{
+							fontSize: "56px",
+							fontFamily: "Source Serif",
+							fontWeight: 600,
+							color: c.text,
+							lineHeight: 1.2,
+							maxWidth: "1000px",
+							...(direction === "rtl" ? { alignSelf: "start" } : {}),
+						},
+						direction ?? undefined,
+					),
 					...(author || published
 						? [
 								text(byline, {
@@ -150,6 +162,25 @@ export function createOgElement(
 	);
 }
 
+// Takumi picks a face per codepoint from a family's unicode ranges, so each
+// script's font joins the Latin family without taking any Latin glyph.
+const ARABIC_RANGES: [number, number][] = [
+	[0x0020, 0x0020],
+	[0x0600, 0x06ff],
+	[0x0750, 0x077f],
+	[0x08a0, 0x08ff],
+	[0xfb50, 0xfdff],
+	[0xfe70, 0xfeff],
+	[0x200c, 0x200f],
+];
+
+const HEBREW_RANGES: [number, number][] = [
+	[0x0020, 0x0020],
+	[0x0590, 0x05ff],
+	[0xfb1d, 0xfb4f],
+	[0x200c, 0x200f],
+];
+
 const loadFonts = Effect.gen(function* () {
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
@@ -163,11 +194,23 @@ const loadFonts = Effect.gen(function* () {
 					}),
 			),
 		);
-	const [inter, sourceSerif] = yield* Effect.all([
-		read("inter-latin-400-normal.ttf"),
-		read("noto-serif-latin-600-normal.ttf"),
-	]);
-	return { inter, sourceSerif };
+	const [inter, sourceSerif, naskhArabic, sansArabic, serifHebrew, sansHebrew] =
+		yield* Effect.all([
+			read("inter-latin-400-normal.ttf"),
+			read("noto-serif-latin-600-normal.ttf"),
+			read("noto-naskh-arabic-600-normal.ttf"),
+			read("noto-sans-arabic-400-normal.ttf"),
+			read("noto-serif-hebrew-600-normal.ttf"),
+			read("noto-sans-hebrew-400-normal.ttf"),
+		]);
+	return {
+		inter,
+		sourceSerif,
+		naskhArabic,
+		sansArabic,
+		serifHebrew,
+		sansHebrew,
+	};
 });
 
 const optionsFor = (options: OgImageOptions) => ({
@@ -271,6 +314,34 @@ const takumiLayer = <R>(
 							weight: 600,
 							style: "normal",
 						}),
+						renderer.registerFont({
+							name: "Source Serif",
+							data: fonts.naskhArabic,
+							weight: 600,
+							style: "normal",
+							unicodeRange: ARABIC_RANGES,
+						}),
+						renderer.registerFont({
+							name: "Source Serif",
+							data: fonts.serifHebrew,
+							weight: 600,
+							style: "normal",
+							unicodeRange: HEBREW_RANGES,
+						}),
+						renderer.registerFont({
+							name: "Inter",
+							data: fonts.sansArabic,
+							weight: 400,
+							style: "normal",
+							unicodeRange: ARABIC_RANGES,
+						}),
+						renderer.registerFont({
+							name: "Inter",
+							data: fonts.sansHebrew,
+							weight: 400,
+							style: "normal",
+							unicodeRange: HEBREW_RANGES,
+						}),
 					]),
 				catch: (cause) =>
 					new OgImageError({
@@ -289,6 +360,7 @@ const takumiLayer = <R>(
 					options.author,
 					options.published,
 					c,
+					options.direction,
 				);
 				const png = yield* Effect.tryPromise({
 					try: () =>
