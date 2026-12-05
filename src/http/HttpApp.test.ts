@@ -8,10 +8,13 @@ import {
 	test,
 } from "bun:test";
 import { BunDns, BunHttpServer } from "@effect/platform-bun";
-import { ConfigProvider, Layer, Tracer } from "effect";
+import { ConfigProvider, Context, Layer, Tracer } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { version } from "../../package.json" with { type: "json" };
 import { AppLayer } from "../app/AppLayer";
+import { DumpBusy, FreeSpaceUnknown, NotEnoughSpace } from "../db/snapshot";
+import { dumpRefusal } from "./api";
 import { HttpApp } from "./HttpApp";
 
 const webHandler = <A>(extra: Layer.Layer<A> = Layer.empty as Layer.Layer<A>) =>
@@ -122,6 +125,25 @@ describe("the Effect router", () => {
 			"dump.source": "memory",
 		});
 		expect(typeof event?.["dump.snapshot_ms"]).toBe("number");
+	});
+
+	test("maps a refused dump to 503 or 507 with a clear reason", async () => {
+		const web = (response: HttpServerResponse.HttpServerResponse) =>
+			HttpServerResponse.toWeb(response, { context: Context.empty() });
+
+		const busy = web(dumpRefusal(new DumpBusy()));
+		expect(busy.status).toBe(503);
+		expect(busy.headers.get("retry-after")).toBe("5");
+
+		const full = web(
+			dumpRefusal(new NotEnoughSpace({ available: 100, needed: 200 })),
+		);
+		expect(full.status).toBe(507);
+		expect(await full.text()).toContain("Not enough free space");
+
+		const unknown = web(dumpRefusal(new FreeSpaceUnknown()));
+		expect(unknown.status).toBe(507);
+		expect(await unknown.text()).toContain("could not be determined");
 	});
 });
 

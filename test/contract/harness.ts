@@ -10,7 +10,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { Subprocess } from "bun";
 import { FixtureServer } from "./fixtures";
 
@@ -97,6 +97,20 @@ function seedLegacyDatabase(app: ContractApp): void {
 	if (!app.dbPath) throw new Error("seedLegacyDatabase needs app.dbPath");
 	copyFileSync(LEGACY_DATABASE, app.dbPath);
 	app.hasLegacyDb = true;
+}
+
+/** Leaves a snapshot a crashed process would have left, plus a file it must not touch. */
+function plantStartupEntries(app: ContractApp): void {
+	if (!app.dbPath) return;
+	const directory = dirname(app.dbPath);
+	const stale = join(directory, ".yazzy-dump-contract-stale");
+	mkdirSync(stale);
+	writeFileSync(join(stale, "dump.sqlite3"), "stale snapshot");
+	writeFileSync(join(stale, "dump.sqlite3-journal"), "stale journal");
+	const unrelated = join(directory, "keep-startup-entry");
+	writeFileSync(unrelated, "unrelated");
+	app.staleSnapshotBeforeStart = stale;
+	app.unrelatedBeforeStart = unrelated;
 }
 
 export function appEnv(fixtureOrigin: string, dbPath: string, port: number) {
@@ -226,6 +240,9 @@ export class ContractApp {
 	dbPath: string | undefined;
 	hasLegacyDb = false;
 	hasLogs = true;
+	/** A stale snapshot and an unrelated file planted before a file-backed app starts. */
+	staleSnapshotBeforeStart: string | undefined;
+	unrelatedBeforeStart: string | undefined;
 	/** Whether the app runs with BASE_URL, which wins over a forwarded origin. */
 	hasBaseUrl = false;
 	workDir = "";
@@ -457,6 +474,7 @@ async function startProcess(
 	}
 	app.dbPath = join(workDir, "articles.sqlite3");
 	seedLegacyDatabase(app);
+	plantStartupEntries(app);
 	const spawnApp = (
 		port: number,
 		dbPath: string,
@@ -525,6 +543,7 @@ async function startContainer(app: ContractApp, workDir: string) {
 	mkdirSync(dataDir);
 	app.dbPath = join(dataDir, "articles.sqlite3");
 	seedLegacyDatabase(app);
+	plantStartupEntries(app);
 	const name = `yazzy-contract-${process.pid}`;
 	const port = freePort();
 	const env = appEnv(app.fixtures.origin, "/data/articles.sqlite3", port);

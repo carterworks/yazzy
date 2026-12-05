@@ -3,6 +3,7 @@ import { Effect, Layer, Option } from "effect";
 import { AppConfig } from "../app/AppConfig";
 import { ArticleStore } from "./ArticleStore";
 import { Database } from "./Database";
+import { DumpGuard } from "./snapshot";
 
 /** A migrated database at `dbPath` with the store on top, for unit tests. */
 export const testDatabase = (dbPath = ":memory:") =>
@@ -22,6 +23,7 @@ export const testDatabase = (dbPath = ":memory:") =>
 				),
 				NodeFileSystem.layer,
 				NodePath.layer,
+				DumpGuard.layer,
 			),
 		),
 	);
