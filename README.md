@@ -57,8 +57,10 @@ yazzy is one server process with a SQLite file. Build it once, then run it on Bu
 ```sh
 bun install && bun run build
 DB_PATH=./articles.sqlite3 PORT=4321 bun dist/main.bun.js
-# or: DB_PATH=./articles.sqlite3 PORT=4321 node dist/main.node.js
+# or on Node 24: DB_PATH=./articles.sqlite3 PORT=4321 node dist/main.node.js
 ```
+
+Bun reads `.env` itself; Node 24 does not. If you keep settings there, add `--env-file=.env` (Node exits when the file is missing), or export the variables first.
 
 Without `DB_PATH`, the app keeps articles in memory and loses them on restart.
 
