@@ -2,6 +2,7 @@ import { Layer } from "effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { ArticleStore } from "../db/ArticleStore";
 import { Database } from "../db/Database";
+import { DumpGuard } from "../db/snapshot";
 import { Clipper } from "../services/clipper";
 import { Markdown } from "../services/markdown";
 import { OgImage } from "../services/og-image";
@@ -23,6 +24,7 @@ export const AppLayer = Layer.mergeAll(
 	OgImage.layer,
 	Summarizer.layer,
 	Observability,
+	DumpGuard.layer,
 ).pipe(
 	Layer.provideMerge(Layer.mergeAll(AppConfig.layer, FetchHttpClient.layer)),
 );

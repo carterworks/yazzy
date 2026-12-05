@@ -1,4 +1,4 @@
-import { Effect, Layer } from "effect";
+import { Effect, FileSystem, Layer, Stream } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -14,8 +14,8 @@ const searchParams = Effect.map(
 	(request) => new URL(request.url, "http://localhost").searchParams,
 );
 
-const text = (body: string, status = 200) =>
-	HttpServerResponse.text(body, { status, contentType: "text/plain" });
+const text = (body: string, status = 200, headers?: Record<string, string>) =>
+	HttpServerResponse.text(body, { status, contentType: "text/plain", headers });
 
 const clip = HttpRouter.add(
 	"GET",
@@ -36,27 +36,44 @@ const articleCount = HttpRouter.add(
 	}),
 );
 
-// Long enough for the server to open the copy and start sending it; an open
-// file keeps streaming after it is deleted. A file response, unlike a stream,
-// keeps its Content-Length on Bun.
-const SNAPSHOT_TTL = "1 minute";
+// One dump at a time; a second request is told to come back rather than
+// waiting on a lock a slow reader could hold indefinitely.
+const RETRY_AFTER_SECONDS = "5";
 
 const dbDump = HttpRouter.add(
 	"GET",
 	"/api/db-dump",
 	Effect.gen(function* () {
-		const snapshot = yield* snapshotDatabase.pipe(dump.timed("snapshot"));
+		const fs = yield* FileSystem.FileSystem;
+		const snapshot = yield* snapshotDatabase().pipe(dump.timed("snapshot"));
 		dump.set({ source: snapshot.source, bytes: snapshot.bytes });
-		yield* Effect.sleep(SNAPSHOT_TTL).pipe(
-			Effect.andThen(snapshot.remove),
-			Effect.forkDetach,
-		);
 		const filename = `yazzy-dump-${new Date().toISOString()}.sqlite3`;
-		return yield* HttpServerResponse.file(snapshot.path, {
+		// The stream's finalizer removes the copy when the response finishes or
+		// the client disconnects, so no TTL can outlive it.
+		const body = fs
+			.stream(snapshot.path, { chunkSize: 64 * 1024 })
+			.pipe(Stream.ensuring(snapshot.remove));
+		return HttpServerResponse.stream(body, {
 			contentType: "application/vnd.sqlite3",
+			contentLength: snapshot.bytes,
 			headers: { "Content-Disposition": `attachment; filename=${filename}` },
 		});
 	}).pipe(
+		Effect.catchTags({
+			DumpBusy: () =>
+				Effect.succeed(
+					text("A database dump is already running; retry shortly.", 503, {
+						"Retry-After": RETRY_AFTER_SECONDS,
+					}),
+				),
+			NotEnoughSpace: (error) =>
+				Effect.succeed(
+					text(
+						`Not enough free space for a database dump: need ${error.needed} bytes, have ${error.available}.`,
+						507,
+					),
+				),
+		}),
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				event.error(error);

@@ -10,9 +10,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
 import { ArticleStore } from "./ArticleStore";
-import { snapshotDatabase } from "./snapshot";
+import { DumpBusy, NotEnoughSpace, snapshotDatabase } from "./snapshot";
 import { runWith, testDatabase } from "./testing";
 
 const insert = ArticleStore.use((store) =>
@@ -47,7 +47,7 @@ describe("snapshotDatabase", () => {
 			testDatabase(),
 			Effect.gen(function* () {
 				yield* insert;
-				const snapshot = yield* snapshotDatabase;
+				const snapshot = yield* snapshotDatabase();
 				expect(snapshot.source).toBe("memory");
 				const bytes = readFileSync(snapshot.path);
 				expect(bytes.length).toBe(snapshot.bytes);
@@ -67,7 +67,7 @@ describe("snapshotDatabase", () => {
 				testDatabase(dbPath),
 				Effect.gen(function* () {
 					yield* insert;
-					const snapshot = yield* snapshotDatabase;
+					const snapshot = yield* snapshotDatabase();
 					expect(snapshot.source).toBe("file");
 					expect(
 						readdirSync(dir).some((name) => name.startsWith(".yazzy-dump-")),
@@ -82,6 +82,63 @@ describe("snapshotDatabase", () => {
 				readdirSync(dir).filter((name) => name.startsWith(".yazzy-dump-")),
 			).toEqual([]);
 			expect(existsSync(dbPath)).toBe(true);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("refuses a file dump that does not fit, without leaving a copy", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "yazzy-snapshot-full-"));
+		try {
+			const dbPath = join(dir, "articles.sqlite3");
+			const error = await runWith(
+				testDatabase(dbPath),
+				Effect.flip(
+					Effect.gen(function* () {
+						yield* insert;
+						return yield* snapshotDatabase(() => Effect.succeed(0));
+					}),
+				),
+			);
+
+			expect(error).toBeInstanceOf(NotEnoughSpace);
+			expect(
+				readdirSync(dir).filter((name) => name.startsWith(".yazzy-dump-")),
+			).toEqual([]);
+			expect(existsSync(dbPath)).toBe(true);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("refuses a second snapshot until the first one is removed", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "yazzy-snapshot-busy-"));
+		try {
+			const dbPath = join(dir, "articles.sqlite3");
+			const error = await runWith(
+				testDatabase(dbPath),
+				Effect.gen(function* () {
+					yield* insert;
+					const plenty = () => Effect.succeed(Number.MAX_SAFE_INTEGER);
+					const first = yield* Effect.forkChild(
+						snapshotDatabase(() =>
+							Effect.sleep("50 millis").pipe(
+								Effect.as(Number.MAX_SAFE_INTEGER),
+							),
+						),
+					);
+					yield* Effect.sleep("10 millis");
+					const error = yield* Effect.flip(snapshotDatabase(plenty));
+					const snapshot = yield* Fiber.join(first);
+					yield* snapshot.remove;
+
+					const next = yield* snapshotDatabase(plenty);
+					yield* next.remove;
+					return error;
+				}),
+			);
+
+			expect(error).toBeInstanceOf(DumpBusy);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

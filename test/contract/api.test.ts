@@ -1,11 +1,17 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseHTML } from "linkedom";
 import { articleHtml, html } from "./fixtures";
-import { contractApp } from "./harness";
+import { contractApp, waitFor } from "./harness";
 
 const app = await contractApp();
 const version = (
@@ -51,6 +57,59 @@ async function articleCount(): Promise<number> {
 	const { response, text } = await app.request("/api/article-count");
 	expect(response.status).toBe(200);
 	return Number.parseInt(text, 10);
+}
+
+function readDump<T>(bytes: Uint8Array, read: (db: Database) => T): T {
+	const dir = mkdtempSync(join(tmpdir(), "yazzy-dump-contract-"));
+	const file = join(dir, "dump.sqlite3");
+	writeFileSync(file, bytes);
+	try {
+		const db = new Database(file, { readonly: true });
+		try {
+			return read(db);
+		} finally {
+			db.close();
+		}
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+/**
+ * A file-backed app shares its database with this process, so a large row
+ * makes the dump body outlast the socket buffers: an unread response keeps
+ * its snapshot in flight, which makes two overlapping dumps deterministic.
+ */
+function writeLargeArticle(url: string, bodyBytes: number): void {
+	const db = new Database(app.dbPath ?? "", { create: false });
+	try {
+		db.exec("PRAGMA busy_timeout = 5000");
+		db.query(
+			`INSERT INTO articles
+				(url, title, language, direction, tags, markdownContent, textContent, createdAt)
+			 VALUES (?, 'Large Dump Article', 'en', 'ltr', '', ?, 'x', 0)`,
+		).run(url, "x".repeat(bodyBytes));
+	} finally {
+		db.close();
+	}
+}
+
+function deleteLargeArticle(url: string): void {
+	const db = new Database(app.dbPath ?? "", { create: false });
+	try {
+		db.exec("PRAGMA busy_timeout = 5000");
+		db.query("DELETE FROM articles WHERE url = ?").run(url);
+		db.exec("VACUUM");
+	} finally {
+		db.close();
+	}
+}
+
+function snapshotDirectories(): string[] {
+	if (!app.dbPath) return [];
+	return readdirSync(dirname(app.dbPath)).filter((name) =>
+		name.startsWith(".yazzy-dump-"),
+	);
 }
 
 function pngHeader(body: Uint8Array) {
@@ -157,9 +216,10 @@ describe("GET /api/db-dump", () => {
 		expect(response.headers.get("content-disposition")).toMatch(
 			/^attachment; filename=yazzy-dump-\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\.sqlite3$/,
 		);
-		expect(Number(response.headers.get("content-length"))).toBe(
-			body.byteLength,
-		);
+		const contentLength = response.headers.get("content-length");
+		if (contentLength !== null) {
+			expect(Number(contentLength)).toBe(body.byteLength);
+		}
 		expect(text.startsWith("SQLite format 3\u0000")).toBe(true);
 
 		const dir = mkdtempSync(join(tmpdir(), "yazzy-dump-contract-"));
@@ -190,6 +250,100 @@ describe("GET /api/db-dump", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
+
+	test("downloads a complete database whose article count matches /api/article-count", async () => {
+		const pathname = fixturePath("dump-complete");
+		await clipFixture(pathname, { title: "Complete Dump" });
+		const count = await articleCount();
+
+		const { response, body } = await app.request("/api/db-dump");
+		expect(response.status).toBe(200);
+
+		const dump = readDump(body, (db) => ({
+			check: db.query("pragma quick_check").all(),
+			count: (
+				db.query("select count(*) as count from articles").get() as {
+					count: number;
+				}
+			).count,
+		}));
+		expect(dump.check).toEqual([{ quick_check: "ok" }]);
+		expect(dump.count).toBe(count);
+	});
+
+	test.if(app.hasDb)(
+		"holds one snapshot at a time, cleans it up, and keeps clips working",
+		async () => {
+			const pathname = fixturePath("dump-concurrent");
+			app.fixtures.route(pathname, () => html(articleHtml(pathname)));
+			const url = `https://dump.test/${process.pid}-${crypto.randomUUID()}`;
+			writeLargeArticle(url, 32 * 1024 * 1024);
+			await clipFixture(`${pathname}-before`, { title: "Before The Dump" });
+			const count = await articleCount();
+
+			const gone = (what: string) =>
+				waitFor(
+					() => (snapshotDirectories().length === 0 ? true : undefined),
+					what,
+					10_000,
+					() => snapshotDirectories().join(", "),
+				);
+
+			try {
+				// Unread, this response keeps its snapshot in flight, so the
+				// second dump reaches the server while the first one is open.
+				const first = await fetch(app.url("/api/db-dump"));
+				expect(first.status).toBe(200);
+
+				const second = await app.request("/api/db-dump");
+				expect(second.response.status).toBe(503);
+				expect(second.response.headers.get("retry-after")).toMatch(/^\d+$/);
+
+				// The live database keeps taking writes while the dump streams.
+				const clip = await app.request(app.fixtures.clipPath(pathname));
+				expect(clip.response.status).toBe(200);
+
+				const body = new Uint8Array(await first.arrayBuffer());
+				const contentLength = first.headers.get("content-length");
+				if (contentLength !== null) {
+					expect(Number(contentLength)).toBe(body.byteLength);
+				}
+				expect(body.byteLength).toBeGreaterThan(32 * 1024 * 1024);
+				const dump = readDump(body, (db) => ({
+					check: db.query("pragma quick_check").all(),
+					count: (
+						db.query("select count(*) as count from articles").get() as {
+							count: number;
+						}
+					).count,
+				}));
+				expect(dump.check).toEqual([{ quick_check: "ok" }]);
+				expect(dump.count).toBe(count);
+				await gone("the completed dump's snapshot to be removed");
+
+				// The next dump is accepted once the first response has finished.
+				const third = await app.request("/api/db-dump");
+				expect(third.response.status).toBe(200);
+				await gone("the second dump's snapshot to be removed");
+
+				// A client that disconnects mid-download frees the snapshot too.
+				const controller = new AbortController();
+				const abandoned = await fetch(app.url("/api/db-dump"), {
+					signal: controller.signal,
+				});
+				expect(abandoned.status).toBe(200);
+				controller.abort();
+				await gone("a disconnected client's snapshot to be removed");
+
+				const fourth = await app.request("/api/db-dump");
+				expect(fourth.response.status).toBe(200);
+				await gone("the last dump's snapshot to be removed");
+			} finally {
+				deleteLargeArticle(url);
+			}
+		},
+		120_000,
+	);
 });
 
 describe("the app's SQLite file", () => {
