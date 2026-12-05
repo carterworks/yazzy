@@ -63,7 +63,7 @@ All commands are run from the root of the project, from a terminal:
 
 ## Self-hosting
 
-yazzy is one server process with a SQLite file. Build it once, then run it on Bun or Node 24 from the repo root (it reads `public/`, `src/db/migrations` and `src/assets/fonts` from there):
+yazzy is one server process with a SQLite file. Build it once, then run it on Bun or Node 24 from the repo root (it reads `public/`, `src/db/migrations`, `src/assets/fonts` and `node_modules` from there):
 
 ```sh
 bun install && bun run build
@@ -103,7 +103,7 @@ If you ran the Astro release:
 - Start it with `bun dist/main.bun.js` or `bun run start`, or `node dist/main.node.js` on Node 24, adding `--env-file=.env` if you keep settings there. The old `bun dist/server/entry.mjs` is gone.
 - Delete the old `dist/` before building; `bun run build` does not clean it, so `dist/server/entry.mjs` would stay.
 - The default bind address is now `::`; it was `0.0.0.0`.
-- A custom layout that copies only `dist/` must also ship `public/`, `src/db/migrations` and `src/assets/fonts`.
+- A custom layout that copies only `dist/` must also ship `public/`, `src/db/migrations`, `src/assets/fonts` and the installed `node_modules`. The build marks the app's dependencies external (`--packages=external`), so runtime imports such as `@effect/platform-node` are resolved from `node_modules` rather than bundled into `dist/`.
 - `bun run preview` is gone.
 - Keep the same `DB_PATH`. The existing SQLite file is upgraded in place: its articles stay available, and the first start adds an `effect_sql_migrations` table. Back the file up first.
 
@@ -144,7 +144,7 @@ yazzy writes one JSON line per request to stdout (a "wide event") with the route
 
 | Variable                 | Default                               | Effect                                            |
 | :----------------------- | :------------------------------------ | :------------------------------------------------ |
-| `LOG_LEVEL`              | `info`                                | `debug`, `info`, `warn`, or `error`               |
+| `LOG_LEVEL`              | `info`                                | `debug`, `info`, `warn`, `error` or `fatal`       |
 | `LOG_FORMAT`             | `json` (`pretty` under `bun run dev`) | `json` or `pretty`                                |
 | `LOG_MEMORY_INTERVAL_MS` | `60000`                               | How often to log a memory sample; `0` disables it |
 
