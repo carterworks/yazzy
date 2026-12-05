@@ -146,10 +146,11 @@ Each request is an `http.request` span (under the caller's `traceparent`, so its
 
 yazzy only fetches public internet addresses, follows at most 20 redirects, and gives up on pages that are too slow or too large. Refused pages are logged with `error.type` `ResponseTooLargeError` (422, with `clip.content_length` when the site declares one) or `UpstreamTimeoutError` (504, with `clip.fetch_ms`), so you can tell when a limit is too tight.
 
-| Variable              | Default             | Effect                                                        |
-| :-------------------- | :------------------ | :------------------------------------------------------------ |
-| `CLIP_MAX_HTML_BYTES` | `13631488` (13 MiB) | Largest page body yazzy will download, after decompression    |
-| `CLIP_TIMEOUT_MS`     | `20000`             | Time allowed for all redirects plus the body before giving up |
+| Variable                   | Default             | Effect                                                                                      |
+| :------------------------- | :------------------ | :------------------------------------------------------------------------------------------ |
+| `CLIP_MAX_HTML_BYTES`      | `13631488` (13 MiB) | Largest page body yazzy will download, after decompression                                  |
+| `CLIP_TIMEOUT_MS`          | `20000`             | Time allowed for all redirects plus the body before giving up                               |
+| `CLIP_ALLOW_PRIVATE_HOSTS` | unset               | Test-only allow-list of private or loopback hosts, comma-separated; never set in production |
 
 ## TODO
 
