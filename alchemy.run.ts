@@ -153,7 +153,7 @@ const fly = (stage: string) =>
 					protocol: "tcp",
 					internalPort: FLY_PORT,
 					autostart: true,
-					autostop: "stop",
+					autostop: "suspend",
 					minMachinesRunning: 0,
 					ports: [
 						{ port: 80, handlers: ["http"], forceHttps: true },
@@ -168,7 +168,7 @@ const fly = (stage: string) =>
 							protocol: "http",
 							interval: "30s",
 							timeout: "5s",
-							gracePeriod: "10s",
+							gracePeriod: "20s",
 						},
 					],
 				},
