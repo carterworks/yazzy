@@ -23,6 +23,7 @@
 					"flatMapToMap": "warning",
 					"globalConsole": "warning",
 					"globalConsoleInEffect": "warning",
+					"globalDate": "warning",
 					"globalDateInEffect": "warning",
 					"globalFetch": "warning",
 					"globalFetchInEffect": "warning",
