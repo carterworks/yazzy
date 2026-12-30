@@ -1,3 +1,5 @@
+// Off until this module moves to Effect's Logger, Clock and Schedule.
+// @effect-diagnostics strictBooleanExpressions:off
 import { Context, Effect, Fiber } from "effect";
 import pkg from "../../package.json" with { type: "json" };
 

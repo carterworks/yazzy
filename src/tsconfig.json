@@ -43,6 +43,7 @@
 					"runEffectInsideEffect": "warning",
 					"schemaStructWithTag": "warning",
 					"serviceNotAsClass": "warning",
+					"strictBooleanExpressions": "warning",
 					"strictEffectProvide": "warning",
 					"tryCatchInEffectGen": "warning",
 					"unnecessaryArrowBlock": "warning",
