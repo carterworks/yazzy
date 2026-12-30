@@ -47,8 +47,10 @@ function toRow(article: ReadablePage) {
 	// Left out rather than null, so createdAt still gets its column default.
 	if (article.language !== undefined) row["language"] = article.language;
 	if (article.direction !== undefined) row["direction"] = article.direction;
-	if (article.published) row["published"] = article.published.getTime();
-	if (article.createdAt) row["createdAt"] = article.createdAt.getTime();
+	if (article.published !== undefined)
+		row["published"] = article.published.getTime();
+	if (article.createdAt !== undefined)
+		row["createdAt"] = article.createdAt.getTime();
 	if (article.summary !== undefined) row["summary"] = article.summary;
 	return row;
 }
@@ -89,7 +91,7 @@ export class ArticleStore extends Context.Service<
 							telemetry.timed("lookup"),
 						);
 					telemetry.set({ hit: row !== undefined });
-					return row ? toReadablePage(row) : undefined;
+					return row === undefined ? undefined : toReadablePage(row);
 				}),
 				setSummary: Effect.fn("ArticleStore.setSummary")(
 					function* (url, summary) {
