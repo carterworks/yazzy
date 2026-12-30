@@ -29,6 +29,7 @@
 					"globalFetchInEffect": "warning",
 					"globalRandom": "warning",
 					"globalRandomInEffect": "warning",
+					"globalTimers": "warning",
 					"globalTimersInEffect": "warning",
 					"importFromBarrel": "warning",
 					"instanceOfSchema": "warning",
