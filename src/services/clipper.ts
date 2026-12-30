@@ -315,6 +315,16 @@ function convertMarkdownToPlainText(markdown: string): string {
 	return plainText;
 }
 
+// Sites sometimes give relative text such as "19 minutes ago", which parses to
+// an invalid Date that later throws in toISOString().
+function parsePublished(value: string | null | undefined): Date | undefined {
+	const text =
+		typeof value === "string" ? value.trim().split(/,\s+/g)[0] : value;
+	if (!text) return undefined;
+	const date = new Date(text);
+	return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
 export class Clipper extends Context.Service<
 	Clipper,
 	{
@@ -438,20 +448,11 @@ export class Clipper extends Context.Service<
 					...(article.schemaOrgData?.articleSection ?? []),
 				];
 
-				/* Try to get published date */
-				let published =
+				const published = parsePublished(
 					article.published ||
-					article.schemaOrgData?.datePublished ||
-					pageDocument.querySelector("time")?.getAttribute("datetime");
-				if (typeof published === "string") {
-					published = published.trim().split(/,\s+/gi)[0];
-				}
-				// Sites sometimes give relative text such as "19 minutes ago", which parses to
-				// an invalid Date that later throws in toISOString().
-				if (published) {
-					const date = new Date(published);
-					published = Number.isNaN(date.getTime()) ? undefined : date;
-				}
+						article.schemaOrgData?.datePublished ||
+						pageDocument.querySelector("time")?.getAttribute("datetime"),
+				);
 
 				const title =
 					article.title ||
