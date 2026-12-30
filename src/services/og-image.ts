@@ -1,5 +1,6 @@
 import type { Font as TakumiFont, Node as TakumiNode } from "@takumi-rs/core";
 import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect";
+import { hasText } from "../utils";
 import { log } from "./telemetry";
 
 /** The fonts Takumi needs, committed with their licenses and copied into the image. */
@@ -64,7 +65,7 @@ const text = (
 	type: "text",
 	text: content,
 	style,
-	...(dir ? { dir } : {}),
+	...(dir === undefined ? {} : { dir }),
 });
 
 const encoder = new TextEncoder();
@@ -85,11 +86,9 @@ export function createOgElement(
 	c: (typeof colors)["light"],
 	direction?: "ltr" | "rtl" | null,
 ): TakumiNode {
-	const byline = [
-		author ? `by ${author}` : "",
-		author && published ? " · " : "",
-		published || "",
-	].join("");
+	const byline = [hasText(author) ? `by ${author}` : "", published ?? ""]
+		.filter((part) => part !== "")
+		.join(" · ");
 
 	return container(
 		{
@@ -130,15 +129,15 @@ export function createOgElement(
 						},
 						direction ?? undefined,
 					),
-					...(author || published
-						? [
+					...(byline === ""
+						? []
+						: [
 								text(byline, {
 									fontSize: "28px",
 									color: c.textMuted,
 									fontFamily: "Inter",
 								}),
-							]
-						: []),
+							]),
 				],
 			),
 			container(
