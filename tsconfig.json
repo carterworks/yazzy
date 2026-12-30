@@ -30,8 +30,10 @@
 			{
 				"name": "@effect/language-service",
 				"diagnosticSeverity": {
+					"anyUnknownInErrorContext": "warning",
 					"globalDateInEffect": "warning",
-					"instanceOfSchema": "warning"
+					"instanceOfSchema": "warning",
+					"unsafeEffectTypeAssertion": "warning"
 				}
 			}
 		],
