@@ -1,6 +1,6 @@
 {
 	"name": "yazzy",
-	"version": "1.0.2",
+	"version": "1.0.3",
 	"type": "module",
 	"scripts": {
 		"check": "bun run typecheck && oxlint --fix && oxfmt",
