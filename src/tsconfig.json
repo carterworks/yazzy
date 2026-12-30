@@ -8,6 +8,7 @@
 				"name": "@effect/language-service",
 				"diagnosticSeverity": {
 					"anyUnknownInErrorContext": "warning",
+					"asyncFunction": "warning",
 					"catchAllToMapError": "warning",
 					"catchUnfailableEffect": "warning",
 					"cryptoRandomUUID": "warning",

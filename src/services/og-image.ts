@@ -230,17 +230,28 @@ interface TakumiRenderer {
 	) => Promise<Uint8Array>;
 }
 
-const loadNativeTakumi = Effect.tryPromise({
-	try: async () => {
-		const { Renderer } = await import("@takumi-rs/core");
-		return new Renderer() as unknown as TakumiRenderer;
-	},
-	catch: (cause) =>
-		new OgImageError({
-			message: "Could not load Takumi's native binding",
-			cause,
-		}),
+const nativeLoadError = (cause: unknown) =>
+	new OgImageError({
+		message: "Could not load Takumi's native binding",
+		cause,
+	});
+
+const loadNativeTakumi = Effect.gen(function* () {
+	const { Renderer } = yield* Effect.tryPromise({
+		try: () => import("@takumi-rs/core"),
+		catch: nativeLoadError,
+	});
+	return yield* Effect.try({
+		try: () => new Renderer() as unknown as TakumiRenderer,
+		catch: nativeLoadError,
+	});
 });
+
+const wasmInitError = (cause: unknown) =>
+	new OgImageError({
+		message: "Could not initialise the Takumi wasm",
+		cause,
+	});
 
 let takumiWasmReady: Promise<unknown> | undefined;
 
@@ -269,17 +280,17 @@ const loadWasmTakumi = Effect.gen(function* () {
 				}),
 		),
 	);
-	return yield* Effect.tryPromise({
-		try: async () => {
-			const { default: init, Renderer } = await import("@takumi-rs/wasm");
-			await (takumiWasmReady ??= init({ module_or_path: wasm }));
-			return new Renderer() as unknown as TakumiRenderer;
-		},
-		catch: (cause) =>
-			new OgImageError({
-				message: "Could not initialise the Takumi wasm",
-				cause,
-			}),
+	const { default: init, Renderer } = yield* Effect.tryPromise({
+		try: () => import("@takumi-rs/wasm"),
+		catch: wasmInitError,
+	});
+	yield* Effect.tryPromise({
+		try: () => (takumiWasmReady ??= init({ module_or_path: wasm })),
+		catch: wasmInitError,
+	});
+	return yield* Effect.try({
+		try: () => new Renderer() as unknown as TakumiRenderer,
+		catch: wasmInitError,
 	});
 });
 
