@@ -184,7 +184,7 @@ export class Summarizer extends Context.Service<
 			const summarize = Effect.fn("Summarizer.summarize")(function* (
 				text: string,
 			) {
-				if (Option.isNone(aiApiKey) || !text) return "";
+				if (Option.isNone(aiApiKey) || text === "") return "";
 
 				const model = DEFAULT_MODEL;
 				telemetry.set({ model_requested: model });
@@ -237,7 +237,7 @@ export class Summarizer extends Context.Service<
 				});
 
 				const textOutput = completionText(completion);
-				if (!textOutput) return "";
+				if (textOutput === "") return "";
 
 				const generationDate = (yield* DateTime.nowAsDate)
 					.toLocaleString("en-US", {
