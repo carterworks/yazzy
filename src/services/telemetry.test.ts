@@ -322,7 +322,7 @@ describe("errors", () => {
 		const cause = new TypeError("connection refused");
 		const failure = new UpstreamBrokeError("could not fetch", { cause });
 		const response = await serve(
-			Effect.sync(() => {
+			Effect.sync((): HttpServerResponse.HttpServerResponse => {
 				throw failure;
 			}),
 		);
