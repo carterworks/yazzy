@@ -34,6 +34,7 @@
 					"missedPipeableOpportunity": "warning",
 					"nestedEffectGenYield": "warning",
 					"newPromise": "warning",
+					"nodeBuiltinImport": "warning",
 					"preferSchemaOverJson": "warning",
 					"processEnvInEffect": "warning",
 					"redundantSchemaTagIdentifier": "warning",

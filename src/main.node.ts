@@ -1,3 +1,5 @@
+// NodeHttpServer runs on a server made by Node itself.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { createServer } from "node:http";
 import { NodeDns, NodeHttpServer, NodeRuntime } from "@effect/platform-node";
 import { Effect, Layer } from "effect";

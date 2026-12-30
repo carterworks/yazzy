@@ -1,3 +1,5 @@
+// Effect's FileSystem can't report free space.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { statfs } from "node:fs/promises";
 import {
 	Context,
