@@ -1,0 +1,56 @@
+{
+	"$schema": "../node_modules/@effect/language-service/schema.json",
+	"extends": "../tsconfig.json",
+	"compilerOptions": {
+		// Replaces the root's plugin entry whole, so its rules are repeated here.
+		"plugins": [
+			{
+				"name": "@effect/language-service",
+				"diagnosticSeverity": {
+					"anyUnknownInErrorContext": "warning",
+					"catchAllToMapError": "warning",
+					"catchUnfailableEffect": "warning",
+					"cryptoRandomUUID": "warning",
+					"cryptoRandomUUIDInEffect": "warning",
+					"effectDoNotation": "warning",
+					"effectFnOpportunity": "warning",
+					"effectMapFlatten": "warning",
+					"effectMapVoid": "warning",
+					"effectSucceedWithVoid": "warning",
+					"extendsNativeError": "warning",
+					"flatMapToMap": "warning",
+					"globalConsoleInEffect": "warning",
+					"globalDateInEffect": "warning",
+					"globalFetch": "warning",
+					"globalFetchInEffect": "warning",
+					"globalRandom": "warning",
+					"globalRandomInEffect": "warning",
+					"globalTimersInEffect": "warning",
+					"importFromBarrel": "warning",
+					"instanceOfSchema": "warning",
+					"leakingRequirements": "warning",
+					"missedPipeableOpportunity": "warning",
+					"nestedEffectGenYield": "warning",
+					"newPromise": "warning",
+					"preferSchemaOverJson": "warning",
+					"processEnvInEffect": "warning",
+					"redundantSchemaTagIdentifier": "warning",
+					"returnEffectInGen": "warning",
+					"runEffectInsideEffect": "warning",
+					"schemaStructWithTag": "warning",
+					"serviceNotAsClass": "warning",
+					"strictEffectProvide": "warning",
+					"tryCatchInEffectGen": "warning",
+					"unnecessaryArrowBlock": "warning",
+					"unnecessaryEffectGen": "warning",
+					"unnecessaryFailYieldableError": "warning",
+					"unnecessaryPipe": "warning",
+					"unnecessaryPipeChain": "warning",
+					"unsafeEffectTypeAssertion": "warning"
+				}
+			}
+		]
+	},
+	"include": ["./**/*"],
+	"exclude": ["./**/*.test.*", "./test-setup.ts", "./db/testing.ts"]
+}
