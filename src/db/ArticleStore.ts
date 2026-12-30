@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect";
+import { Context, DateTime, Effect, Layer, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { facet } from "../services/telemetry";
@@ -24,12 +24,19 @@ interface ArticleRow {
 	readonly summary: string | null;
 }
 
+const storedDate = (epochMillis: number | null): Date | undefined =>
+	Option.fromNullOr(epochMillis).pipe(
+		Option.flatMap(DateTime.make),
+		Option.map(DateTime.toDateUtc),
+		Option.getOrUndefined,
+	);
+
 function toReadablePage(row: ArticleRow): ReadablePage {
 	return {
 		...row,
 		direction: row.direction as ReadablePage["direction"],
-		published: row.published === null ? undefined : new Date(row.published),
-		createdAt: row.createdAt === null ? undefined : new Date(row.createdAt),
+		published: storedDate(row.published),
+		createdAt: storedDate(row.createdAt),
 		tags: (row.tags ?? "").split(LIST_DELIMITER),
 	};
 }
