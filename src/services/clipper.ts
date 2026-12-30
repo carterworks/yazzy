@@ -1,6 +1,7 @@
 import { Defuddle } from "defuddle/node";
 import {
 	Context,
+	DateTime,
 	Duration,
 	Effect,
 	Layer,
@@ -469,7 +470,7 @@ export class Clipper extends Context.Service<
 					...locale,
 					url: url.toString(),
 					published,
-					createdAt: new Date(),
+					createdAt: yield* DateTime.nowAsDate,
 					author,
 					tags,
 					markdownContent: markdownBody,

@@ -30,6 +30,7 @@
 			{
 				"name": "@effect/language-service",
 				"diagnosticSeverity": {
+					"globalDateInEffect": "warning",
 					"instanceOfSchema": "warning"
 				}
 			}

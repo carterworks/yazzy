@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Layer, Stream } from "effect";
+import { DateTime, Effect, FileSystem, Layer, Stream } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -74,7 +74,7 @@ const dbDump = HttpRouter.add(
 		const fs = yield* FileSystem.FileSystem;
 		const snapshot = yield* snapshotDatabase().pipe(dump.timed("snapshot"));
 		dump.set({ source: snapshot.source, bytes: snapshot.bytes });
-		const filename = `yazzy-dump-${new Date().toISOString()}.sqlite3`;
+		const filename = `yazzy-dump-${DateTime.formatIso(yield* DateTime.now)}.sqlite3`;
 		// The stream's finalizer removes the copy when the response finishes or
 		// the client disconnects, so no TTL can outlive it.
 		const body = fs

@@ -1,4 +1,12 @@
-import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
+import {
+	Context,
+	DateTime,
+	Effect,
+	Layer,
+	Option,
+	Redacted,
+	Schema,
+} from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { AppConfig } from "../app/AppConfig";
@@ -231,7 +239,7 @@ export class Summarizer extends Context.Service<
 				const textOutput = completionText(completion);
 				if (!textOutput) return "";
 
-				const generationDate = new Date()
+				const generationDate = (yield* DateTime.nowAsDate)
 					.toLocaleString("en-US", {
 						year: "numeric",
 						month: "2-digit",
