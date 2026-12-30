@@ -21,6 +21,7 @@
 					"effectSucceedWithVoid": "warning",
 					"extendsNativeError": "warning",
 					"flatMapToMap": "warning",
+					"globalConsole": "warning",
 					"globalConsoleInEffect": "warning",
 					"globalDateInEffect": "warning",
 					"globalFetch": "warning",
