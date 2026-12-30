@@ -1,5 +1,5 @@
 {
-	"$schema": "https://json.schemastore.org/tsconfig",
+	"$schema": "./node_modules/@effect/language-service/schema.json",
 	"compilerOptions": {
 		// Enable latest features
 		"lib": ["ESNext", "DOM"],
@@ -25,6 +25,8 @@
 		"noUnusedLocals": true,
 		"noUnusedParameters": true,
 		"noPropertyAccessFromIndexSignature": true,
+
+		"plugins": [{ "name": "@effect/language-service" }],
 
 		// other
 		"esModuleInterop": true,

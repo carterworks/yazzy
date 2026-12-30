@@ -33,6 +33,7 @@
 		"@alchemy.run/cloudflare": "2.0.0-beta.88",
 		"@alchemy.run/docker": "2.0.0-beta.88",
 		"@alchemy.run/fly": "2.0.0-beta.88",
+		"@effect/language-service": "0.87.5",
 		"@tailwindcss/cli": "^4.2.1",
 		"@types/bun": "^1.4.5",
 		"@types/pngjs": "6.0.5",
