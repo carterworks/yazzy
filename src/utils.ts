@@ -1,5 +1,9 @@
 import type { ReadablePage } from "./types";
 
+/** Whether there is any text: null, undefined and "" all count as none. */
+export const hasText = (value: string | null | undefined): value is string =>
+	value !== null && value !== undefined && value !== "";
+
 export function isUrl(potentialUrl: string): boolean {
 	try {
 		new URL(decodeURIComponent(potentialUrl));
@@ -23,7 +27,7 @@ export function getArticleUrlFromPath(pathname: string): string {
 }
 
 export function formatDate(date: Date | undefined): string {
-	if (!date || Number.isNaN(date.getTime())) {
+	if (date === undefined || Number.isNaN(date.getTime())) {
 		return "";
 	}
 	return date.toISOString().split("T")[0];
@@ -111,7 +115,7 @@ export function publicOrigin(
 	request: Pick<Request, "url" | "headers">,
 	baseUrl: string | undefined,
 ): string {
-	if (baseUrl) {
+	if (hasText(baseUrl)) {
 		try {
 			return new URL(baseUrl).origin;
 		} catch {
