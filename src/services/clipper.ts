@@ -323,6 +323,9 @@ function parsePublished(value: string | null | undefined): Date | undefined {
 	const text =
 		typeof value === "string" ? value.trim().split(/,\s+/g)[0] : value;
 	if (!hasText(text)) return undefined;
+	// DateTime.make reads a date without a zone as UTC, not as local time, so it
+	// would change the dates yazzy already shows.
+	// @effect-diagnostics-next-line globalDate:off
 	const date = new Date(text);
 	return Number.isNaN(date.getTime()) ? undefined : date;
 }
