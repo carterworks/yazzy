@@ -3,7 +3,10 @@
 	"version": "1.0.2",
 	"type": "module",
 	"scripts": {
-		"check": "tsc --noEmit && oxlint --fix && oxfmt",
+		"check": "bun run typecheck && oxlint --fix && oxfmt",
+		"typecheck": "bun run --parallel typecheck:tsc typecheck:effect",
+		"typecheck:tsc": "tsc --noEmit",
+		"typecheck:effect": "effect-language-service diagnostics --project tsconfig.json --strict",
 		"build:css": "tailwindcss -i src/static/styles.css -o public/styles.min.css --minify",
 		"build": "bun run build:css && bun build src/main.bun.ts --target=bun --packages=external --outdir=dist && bun build src/main.node.ts --target=node --packages=external --outdir=dist",
 		"dev": "bun run build:css && NODE_ENV=development bun --watch src/main.bun.ts",
