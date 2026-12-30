@@ -22,17 +22,23 @@ import { UiPage } from "../views/UiPage";
 
 const HTML = "text/html; charset=utf-8";
 
+const markup = (node: JSX.Element) =>
+	Effect.map(
+		Effect.promise(() => Promise.resolve(node)),
+		String,
+	);
+
 const render = (node: JSX.Element, status = 200) =>
-	Effect.promise(async () =>
-		HttpServerResponse.text(`<!DOCTYPE html>${await node}`, {
+	Effect.map(markup(node), (html) =>
+		HttpServerResponse.text(`<!DOCTYPE html>${html}`, {
 			status,
 			contentType: HTML,
 		}),
 	);
 
 const fragment = (node: JSX.Element) =>
-	Effect.promise(async () =>
-		HttpServerResponse.text(`${await node}`, { contentType: HTML }),
+	Effect.map(markup(node), (html) =>
+		HttpServerResponse.text(html, { contentType: HTML }),
 	);
 
 /** The request's URL, keeping a path that starts with `//` as a path. */
