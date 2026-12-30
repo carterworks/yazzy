@@ -1,4 +1,4 @@
-import { Cause, Effect, Layer, Option } from "effect";
+import { Cause, DateTime, Effect, Exit, Layer, Option } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -9,7 +9,7 @@ import { Clipper, clipFailureStatus } from "../services/clipper";
 import { Markdown } from "../services/markdown";
 import { Summarizer } from "../services/summarizer";
 import { event } from "../services/telemetry";
-import { getArticleUrlFromPath, publicOrigin } from "../utils";
+import { getArticleUrlFromPath, hasText, publicOrigin } from "../utils";
 import { themeFromCookie } from "../views/Layout";
 import {
 	ClipPage,
@@ -22,17 +22,23 @@ import { UiPage } from "../views/UiPage";
 
 const HTML = "text/html; charset=utf-8";
 
+const markup = (node: JSX.Element) =>
+	Effect.map(
+		Effect.promise(() => Promise.resolve(node)),
+		String,
+	);
+
 const render = (node: JSX.Element, status = 200) =>
-	Effect.promise(async () =>
-		HttpServerResponse.text(`<!DOCTYPE html>${await node}`, {
+	Effect.map(markup(node), (html) =>
+		HttpServerResponse.text(`<!DOCTYPE html>${html}`, {
 			status,
 			contentType: HTML,
 		}),
 	);
 
 const fragment = (node: JSX.Element) =>
-	Effect.promise(async () =>
-		HttpServerResponse.text(`${await node}`, { contentType: HTML }),
+	Effect.map(markup(node), (html) =>
+		HttpServerResponse.text(html, { contentType: HTML }),
 	);
 
 /** The request's URL, keeping a path that starts with `//` as a path. */
@@ -87,19 +93,19 @@ const summary = HttpRouter.add(
 		const store = yield* ArticleStore;
 		const result: SummaryResult = yield* Effect.gen(function* () {
 			const article = yield* store.get(url);
-			if (!article) {
+			if (article === undefined) {
 				return {
 					_tag: "Failed",
 					message: `Article not found for URL ${url}`,
 				} as const;
 			}
 			const language = article.language ?? "";
-			if (article.summary) {
+			if (hasText(article.summary)) {
 				return { _tag: "Summary", html: article.summary, language } as const;
 			}
-			if (!article.textContent) return { _tag: "None" } as const;
+			if (!hasText(article.textContent)) return { _tag: "None" } as const;
 			const html = yield* summarizer.summarize(article.textContent);
-			if (html) yield* store.setSummary(url, html);
+			if (html !== "") yield* store.setSummary(url, html);
 			return { _tag: "Summary", html, language } as const;
 		}).pipe(
 			Effect.catch((error) =>
@@ -116,7 +122,7 @@ const summary = HttpRouter.add(
 /** The URL a clip path names: `/<url>` plus the request's own query string. */
 function articleUrl(request: URL): URL | undefined {
 	const path = getArticleUrlFromPath(request.pathname);
-	if (!path) return undefined;
+	if (path === "") return undefined;
 	const withScheme =
 		path.startsWith("http://") || path.startsWith("https://")
 			? path
@@ -138,22 +144,22 @@ const clip = HttpRouter.add(
 	Effect.gen(function* () {
 		const request = yield* HttpServerRequest.HttpServerRequest;
 		const url = articleUrl(yield* requestUrl);
-		if (!url) return HttpServerResponse.redirect("/", { status: 302 });
+		if (url === undefined)
+			return HttpServerResponse.redirect("/", { status: 302 });
 
 		const store = yield* ArticleStore;
 		const clipper = yield* Clipper;
 		const visitorTheme = yield* theme;
 		const clipped = yield* store.get(url.toString()).pipe(
 			Effect.flatMap((cached) =>
-				cached
-					? Effect.succeed(cached)
-					: clipper.clip(url).pipe(Effect.tap(store.insert)),
+				cached === undefined
+					? clipper.clip(url).pipe(Effect.tap(store.insert))
+					: Effect.succeed(cached),
 			),
-			Effect.catchCause((cause) => Effect.fail(Cause.squash(cause))),
-			Effect.result,
+			Effect.exit,
 		);
-		if (clipped._tag === "Failure") {
-			const error = clipped.failure;
+		if (Exit.isFailure(clipped)) {
+			const error = Cause.squash(clipped.cause);
 			event.error(error);
 			return yield* render(
 				<ErrorPage
@@ -164,9 +170,9 @@ const clip = HttpRouter.add(
 				clipFailureStatus(error),
 			);
 		}
-		const article = clipped.success;
+		const article = clipped.value;
 
-		const summaryMarkdown = article.summary
+		const summaryMarkdown = hasText(article.summary)
 			? yield* (yield* Markdown).fromHtml(article.summary, article.url)
 			: undefined;
 		const { baseUrl } = yield* AppConfig;
@@ -183,6 +189,7 @@ const clip = HttpRouter.add(
 				article={article}
 				summaryMarkdown={summaryMarkdown}
 				origin={origin}
+				now={yield* DateTime.nowAsDate}
 				summary={(yield* Summarizer).enabled}
 			/>,
 		);

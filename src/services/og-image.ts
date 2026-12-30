@@ -1,5 +1,6 @@
 import type { Font as TakumiFont, Node as TakumiNode } from "@takumi-rs/core";
 import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect";
+import { hasText } from "../utils";
 import { log } from "./telemetry";
 
 /** The fonts Takumi needs, committed with their licenses and copied into the image. */
@@ -64,7 +65,7 @@ const text = (
 	type: "text",
 	text: content,
 	style,
-	...(dir ? { dir } : {}),
+	...(dir === undefined ? {} : { dir }),
 });
 
 const encoder = new TextEncoder();
@@ -85,11 +86,9 @@ export function createOgElement(
 	c: (typeof colors)["light"],
 	direction?: "ltr" | "rtl" | null,
 ): TakumiNode {
-	const byline = [
-		author ? `by ${author}` : "",
-		author && published ? " · " : "",
-		published || "",
-	].join("");
+	const byline = [hasText(author) ? `by ${author}` : "", published ?? ""]
+		.filter((part) => part !== "")
+		.join(" · ");
 
 	return container(
 		{
@@ -130,15 +129,15 @@ export function createOgElement(
 						},
 						direction ?? undefined,
 					),
-					...(author || published
-						? [
+					...(byline === ""
+						? []
+						: [
 								text(byline, {
 									fontSize: "28px",
 									color: c.textMuted,
 									fontFamily: "Inter",
 								}),
-							]
-						: []),
+							]),
 				],
 			),
 			container(
@@ -230,17 +229,28 @@ interface TakumiRenderer {
 	) => Promise<Uint8Array>;
 }
 
-const loadNativeTakumi = Effect.tryPromise({
-	try: async () => {
-		const { Renderer } = await import("@takumi-rs/core");
-		return new Renderer() as unknown as TakumiRenderer;
-	},
-	catch: (cause) =>
-		new OgImageError({
-			message: "Could not load Takumi's native binding",
-			cause,
-		}),
+const nativeLoadError = (cause: unknown) =>
+	new OgImageError({
+		message: "Could not load Takumi's native binding",
+		cause,
+	});
+
+const loadNativeTakumi = Effect.gen(function* () {
+	const { Renderer } = yield* Effect.tryPromise({
+		try: () => import("@takumi-rs/core"),
+		catch: nativeLoadError,
+	});
+	return yield* Effect.try({
+		try: () => new Renderer() as unknown as TakumiRenderer,
+		catch: nativeLoadError,
+	});
 });
+
+const wasmInitError = (cause: unknown) =>
+	new OgImageError({
+		message: "Could not initialise the Takumi wasm",
+		cause,
+	});
 
 let takumiWasmReady: Promise<unknown> | undefined;
 
@@ -269,17 +279,17 @@ const loadWasmTakumi = Effect.gen(function* () {
 				}),
 		),
 	);
-	return yield* Effect.tryPromise({
-		try: async () => {
-			const { default: init, Renderer } = await import("@takumi-rs/wasm");
-			await (takumiWasmReady ??= init({ module_or_path: wasm }));
-			return new Renderer() as unknown as TakumiRenderer;
-		},
-		catch: (cause) =>
-			new OgImageError({
-				message: "Could not initialise the Takumi wasm",
-				cause,
-			}),
+	const { default: init, Renderer } = yield* Effect.tryPromise({
+		try: () => import("@takumi-rs/wasm"),
+		catch: wasmInitError,
+	});
+	yield* Effect.tryPromise({
+		try: () => (takumiWasmReady ??= init({ module_or_path: wasm })),
+		catch: wasmInitError,
+	});
+	return yield* Effect.try({
+		try: () => new Renderer() as unknown as TakumiRenderer,
+		catch: wasmInitError,
 	});
 });
 
@@ -379,7 +389,7 @@ const takumiLayer = <R>(
 
 /** Renders the Open Graph image without touching the network. */
 export class OgImage extends Context.Service<OgImage, OgImageService>()(
-	"yazzy/OgImage",
+	"yazzy/services/og-image/OgImage",
 ) {
 	/** Takumi's native binding. */
 	static readonly takumi = takumiLayer(this, loadNativeTakumi);
@@ -399,12 +409,13 @@ export class OgImage extends Context.Service<OgImage, OgImageService>()(
 		>,
 	) =>
 		takumiLayer(this, native).pipe(
-			Layer.catchTag("OgImageError", (error) => {
-				log.warn("Rendering OG images with wasm Takumi", {
-					"error.message": error.message,
-				});
-				return takumiLayer(this, loadWasmTakumi);
-			}),
+			Layer.catchTag("OgImageError", (error) =>
+				log
+					.warn("Rendering OG images with wasm Takumi", {
+						"error.message": error.message,
+					})
+					.pipe(Effect.as(takumiLayer(this, loadWasmTakumi)), Layer.unwrap),
+			),
 		);
 
 	/** The renderer the app uses: native Takumi, falling back to wasm. */

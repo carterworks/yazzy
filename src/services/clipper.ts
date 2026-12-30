@@ -1,6 +1,7 @@
 import { Defuddle } from "defuddle/node";
 import {
 	Context,
+	DateTime,
 	Duration,
 	Effect,
 	Layer,
@@ -12,6 +13,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { parseHTML } from "linkedom";
 import { AppConfig } from "../app/AppConfig";
 import type { ReadablePage } from "../types";
+import { hasText } from "../utils";
 import { getArticleLocale } from "./article-locale";
 import { Markdown } from "./markdown";
 import { NonPublicUrlError, PublicFetch } from "./public-fetch";
@@ -108,10 +110,10 @@ const supportedContentTypes = [
 /** Polyfill APIs that linkedom doesn't implement but defuddle expects. */
 function patchLinkedomDocument(doc: Document, url: string): void {
 	const d = doc as unknown as Record<string, unknown>;
-	if (!d["styleSheets"]) d["styleSheets"] = [];
-	const dv = d["defaultView"] as Record<string, unknown> | null;
-	if (dv && !dv["getComputedStyle"]) {
-		dv["getComputedStyle"] = () => ({ display: "" });
+	d["styleSheets"] ??= [];
+	const dv = d["defaultView"] as Record<string, unknown> | null | undefined;
+	if (dv !== null && dv !== undefined) {
+		dv["getComputedStyle"] ??= () => ({ display: "" });
 	}
 	d["URL"] = url;
 }
@@ -178,7 +180,7 @@ function normalizePage(document: Document, url: URL): void {
 		const images = Array.from(document.querySelectorAll(`img[${dataAttr}]`));
 		for (const img of images) {
 			const src = img.getAttribute(dataAttr);
-			if (src) {
+			if (hasText(src)) {
 				img.setAttribute("src", src);
 			}
 		}
@@ -213,7 +215,7 @@ function normalizeResourceUrls(
 	let invalid = 0;
 	for (const element of Array.from(document.querySelectorAll(selector))) {
 		const value = element.getAttribute(attribute);
-		if (!value) {
+		if (!hasText(value)) {
 			continue;
 		}
 
@@ -224,7 +226,7 @@ function normalizeResourceUrls(
 				.map((part: string) => {
 					const trimmedPart = part.trim();
 					const urlMatch = trimmedPart.match(/^(\S+)(\s+.*)?$/);
-					if (urlMatch?.[1]) {
+					if (urlMatch !== null) {
 						try {
 							const absoluteUrl = new URL(urlMatch[1], url.href).href;
 							return absoluteUrl + (urlMatch[2] || "");
@@ -237,7 +239,7 @@ function normalizeResourceUrls(
 				})
 				.filter((part: string) => part !== "") // Remove parts that were invalid or empty
 				.join(", ");
-			if (newSrcset) {
+			if (newSrcset !== "") {
 				element.setAttribute(attribute, newSrcset);
 			} else {
 				// If all parts were invalid, remove the attribute
@@ -265,7 +267,7 @@ function getMetaContent(
 ): string {
 	const element = document.querySelector(`meta[${attr}='${value}']`);
 	const content = element?.getAttribute("content");
-	if (!content) {
+	if (!hasText(content)) {
 		return "";
 	}
 	return content.trim();
@@ -315,13 +317,26 @@ function convertMarkdownToPlainText(markdown: string): string {
 	return plainText;
 }
 
+// Sites sometimes give relative text such as "19 minutes ago", which parses to
+// an invalid Date that later throws in toISOString().
+function parsePublished(value: string | null | undefined): Date | undefined {
+	const text =
+		typeof value === "string" ? value.trim().split(/,\s+/g)[0] : value;
+	if (!hasText(text)) return undefined;
+	// DateTime.make reads a date without a zone as UTC, not as local time, so it
+	// would change the dates yazzy already shows.
+	// @effect-diagnostics-next-line globalDate:off
+	const date = new Date(text);
+	return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
 export class Clipper extends Context.Service<
 	Clipper,
 	{
 		/** Downloads a page within the clip limits and extracts its article. */
 		readonly clip: (url: URL) => Effect.Effect<ReadablePage, ClipError>;
 	}
->()("yazzy/Clipper") {
+>()("yazzy/services/clipper") {
 	static readonly layer = Layer.effect(
 		Clipper,
 		Effect.gen(function* () {
@@ -354,7 +369,7 @@ export class Clipper extends Context.Service<
 						});
 					}
 					const contentType = response.headers["content-type"];
-					if (!contentType) {
+					if (!hasText(contentType)) {
 						return yield* new UnsupportedContentTypeError({
 							message: `No content type specified for ${url.toString()}`,
 						});
@@ -400,7 +415,7 @@ export class Clipper extends Context.Service<
 				const article = yield* Effect.promise(() =>
 					Defuddle(pageDocument, pageUrl.toString()),
 				).pipe(telemetry.timed("extract"));
-				if (!article) {
+				if (article === null || article === undefined) {
 					return yield* new ExtractionError({
 						message: `Failed to parse article contents of "${url.toString()}"`,
 					});
@@ -414,7 +429,7 @@ export class Clipper extends Context.Service<
 					.fromHtml(article.content, pageUrl.toString())
 					.pipe(telemetry.timed("markdown"));
 				telemetry.set({ markdown_chars: markdownBody.length });
-				if (!markdownBody.trim()) {
+				if (markdownBody.trim() === "") {
 					return yield* new ExtractionError({
 						message: `No readable content found at "${url.toString()}"`,
 					});
@@ -438,20 +453,11 @@ export class Clipper extends Context.Service<
 					...(article.schemaOrgData?.articleSection ?? []),
 				];
 
-				/* Try to get published date */
-				let published =
+				const published = parsePublished(
 					article.published ||
-					article.schemaOrgData?.datePublished ||
-					pageDocument.querySelector("time")?.getAttribute("datetime");
-				if (typeof published === "string") {
-					published = published.trim().split(/,\s+/gi)[0];
-				}
-				// Sites sometimes give relative text such as "19 minutes ago", which parses to
-				// an invalid Date that later throws in toISOString().
-				if (published) {
-					const date = new Date(published);
-					published = Number.isNaN(date.getTime()) ? undefined : date;
-				}
+						article.schemaOrgData?.datePublished ||
+						pageDocument.querySelector("time")?.getAttribute("datetime"),
+				);
 
 				const title =
 					article.title ||
@@ -468,7 +474,7 @@ export class Clipper extends Context.Service<
 					...locale,
 					url: url.toString(),
 					published,
-					createdAt: new Date(),
+					createdAt: yield* DateTime.nowAsDate,
 					author,
 					tags,
 					markdownContent: markdownBody,

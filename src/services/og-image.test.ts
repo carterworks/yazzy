@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { Effect, Layer } from "effect";
 import { OgImage, OgImageError } from "./og-image";
+import { Telemetry } from "./telemetry";
 
 const platform = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
 
@@ -93,6 +94,7 @@ describe("OgImage native-or-wasm layer", () => {
 				new OgImageError({ message: "native Takumi unavailable" }),
 			);
 			const layer = OgImage.takumiNativeOrWasm(failing).pipe(
+				Layer.provide(Layer.orDie(Telemetry.layer)),
 				Layer.provideMerge(platform),
 			);
 

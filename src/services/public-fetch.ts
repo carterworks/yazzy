@@ -67,7 +67,7 @@ export class PublicFetch extends Context.Service<
 			Scope.Scope
 		>;
 	}
->()("yazzy/PublicFetch") {
+>()("yazzy/services/public-fetch/PublicFetch") {
 	static readonly layer = Layer.effect(
 		PublicFetch,
 		Effect.gen(function* () {

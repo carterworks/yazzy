@@ -9,10 +9,10 @@ function initCopyButton() {
 	const copyButton = document.getElementById("copy-markdown");
 	const markdownContent =
 		document.getElementById("obsidian-script").dataset.markdownContent;
-	if (!markdownContent) {
+	if (markdownContent === undefined || markdownContent === "") {
 		throw new Error("Missing markdown content or obsidian uri");
 	}
-	if (!copyButton) {
+	if (copyButton === null) {
 		return;
 	}
 	copyButton.addEventListener("click", () => {

@@ -15,7 +15,7 @@ const VersionHeader = HttpRouter.middleware(
 
 // The router's own server span records the query string, which can carry
 // tokens; WideEvent opens the http.request span without it instead.
-const NoRouterSpan = Layer.succeed(
+export const NoRouterSpan = Layer.succeed(
 	HttpMiddleware.TracerDisabledWhen,
 	() => true,
 );

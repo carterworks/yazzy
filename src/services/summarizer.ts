@@ -1,4 +1,12 @@
-import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
+import {
+	Context,
+	DateTime,
+	Effect,
+	Layer,
+	Option,
+	Redacted,
+	Schema,
+} from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { AppConfig } from "../app/AppConfig";
@@ -156,14 +164,14 @@ export class Summarizer extends Context.Service<
 		/** Wraps an article's text in the summary prompt and returns sanitized HTML. */
 		readonly summarize: (text: string) => Effect.Effect<string, SummaryError>;
 	}
->()("yazzy/Summarizer") {
+>()("yazzy/services/summarizer") {
 	static readonly layer = Layer.effect(
 		Summarizer,
 		Effect.gen(function* () {
 			const { aiApiKey, aiEndpoint } = yield* AppConfig;
 			const client = yield* HttpClient.HttpClient;
 
-			log.info("AI summaries configured", {
+			yield* log.info("AI summaries configured", {
 				enabled: Option.isSome(aiApiKey),
 				custom_endpoint: Option.isSome(aiEndpoint),
 			});
@@ -176,7 +184,7 @@ export class Summarizer extends Context.Service<
 			const summarize = Effect.fn("Summarizer.summarize")(function* (
 				text: string,
 			) {
-				if (Option.isNone(aiApiKey) || !text) return "";
+				if (Option.isNone(aiApiKey) || text === "") return "";
 
 				const model = DEFAULT_MODEL;
 				telemetry.set({ model_requested: model });
@@ -211,7 +219,7 @@ export class Summarizer extends Context.Service<
 					)(body);
 				}).pipe(
 					Effect.mapError((cause) =>
-						cause instanceof SummaryError
+						Schema.is(SummaryError)(cause)
 							? cause
 							: new SummaryError({
 									message: cause.message,
@@ -229,9 +237,9 @@ export class Summarizer extends Context.Service<
 				});
 
 				const textOutput = completionText(completion);
-				if (!textOutput) return "";
+				if (textOutput === "") return "";
 
-				const generationDate = new Date()
+				const generationDate = (yield* DateTime.nowAsDate)
 					.toLocaleString("en-US", {
 						year: "numeric",
 						month: "2-digit",

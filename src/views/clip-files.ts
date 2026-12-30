@@ -1,5 +1,5 @@
 import type { ReadablePage } from "../types";
-import { formatDate, getPlainTextSummary } from "../utils";
+import { formatDate, getPlainTextSummary, hasText } from "../utils";
 
 export function getFilename(title: string): string {
 	return title
@@ -21,14 +21,15 @@ function escapeDoubleQuotes(value: string): string {
 export function generateObsidianContents(
 	article: ReadablePage,
 	summaryMarkdown: string | undefined,
+	clippedAt: Date,
 ): string {
-	const authorBrackets = article.author ? `[[${article.author}]]` : "";
+	const authorBrackets = hasText(article.author) ? `[[${article.author}]]` : "";
 	const frontmatter = {
 		category: "[[Clippings]]",
 		author: `${authorBrackets}`,
 		title: `${article.title}`,
 		url: article.url,
-		clipped: new Date(),
+		clipped: clippedAt,
 		published: article.published,
 		tags: article.tags,
 	};
@@ -48,7 +49,7 @@ export function generateObsidianContents(
 			fileContent += value
 				.map((v) => `  - ${escapeDoubleQuotes(v)}`)
 				.join("\n");
-		} else if (value && value instanceof Date) {
+		} else if (value instanceof Date) {
 			fileContent += formatDate(value);
 		} else {
 			fileContent += `${value}`;
@@ -58,7 +59,7 @@ export function generateObsidianContents(
 	fileContent = fileContent.replace(/(\[\[.*?\]\])/g, '"$1"');
 	fileContent += "\n---\n";
 	fileContent += `\n# ${article.title}\n`;
-	if (summaryMarkdown) {
+	if (hasText(summaryMarkdown)) {
 		fileContent += "\n---\n";
 		fileContent += "\n## Summary\n";
 		fileContent += `\n${summaryMarkdown}\n`;
@@ -78,7 +79,7 @@ export function generateObsidianUri(
 	let obsidianUri = `obsidian://new?file=${encodeURIComponent(
 		`${folder}${getFilename(title)}`,
 	)}`;
-	const vaultParam = vault ? `&vault=${encodeURIComponent(vault)}` : "";
+	const vaultParam = vault === "" ? "" : `&vault=${encodeURIComponent(vault)}`;
 	obsidianUri += vaultParam;
 	obsidianUri += `&content=${encodeURIComponent(fileContent)}`;
 	obsidianUri += "&overwrite=true";

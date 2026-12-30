@@ -1,5 +1,5 @@
 {
-	"$schema": "https://json.schemastore.org/tsconfig",
+	"$schema": "./node_modules/@effect/language-service/schema.json",
 	"compilerOptions": {
 		// Enable latest features
 		"lib": ["ESNext", "DOM"],
@@ -26,9 +26,48 @@
 		"noUnusedParameters": true,
 		"noPropertyAccessFromIndexSignature": true,
 
+		// For tests and scripts; src/tsconfig.json holds the app to stricter rules.
+		"plugins": [
+			{
+				"name": "@effect/language-service",
+				"diagnosticSeverity": {
+					"anyUnknownInErrorContext": "warning",
+					"catchAllToMapError": "warning",
+					"catchUnfailableEffect": "warning",
+					"effectFnOpportunity": "warning",
+					"effectMapFlatten": "warning",
+					"effectMapVoid": "warning",
+					"effectSucceedWithVoid": "warning",
+					"flatMapToMap": "warning",
+					"globalDateInEffect": "warning",
+					"instanceOfSchema": "warning",
+					"leakingRequirements": "warning",
+					"redundantSchemaTagIdentifier": "warning",
+					"returnEffectInGen": "warning",
+					"runEffectInsideEffect": "warning",
+					"schemaStructWithTag": "warning",
+					"tryCatchInEffectGen": "warning",
+					"unnecessaryEffectGen": "warning",
+					"unnecessaryFailYieldableError": "warning",
+					"unnecessaryPipe": "warning",
+					"unnecessaryPipeChain": "warning",
+					"unsafeEffectTypeAssertion": "warning"
+				}
+			}
+		],
+
 		// other
 		"esModuleInterop": true,
 		"types": ["bun-types", "bun-types/test-globals"]
 	},
-	"include": ["src/**/*", "test/**/*", "scripts/**/*", "alchemy.run.ts"]
+	// The app has its own project in src/, so this one takes what that excludes.
+	"include": [
+		"test/**/*",
+		"scripts/**/*",
+		"alchemy.run.ts",
+		"src/**/*.test.*",
+		"src/test-setup.ts",
+		"src/db/testing.ts",
+		"src/types.d.ts"
+	]
 }

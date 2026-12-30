@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Layer, Stream } from "effect";
+import { DateTime, Effect, FileSystem, Layer, Stream } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -11,6 +11,7 @@ import type {
 import { snapshotDatabase } from "../db/snapshot";
 import { OgImage } from "../services/og-image";
 import { event, facet } from "../services/telemetry";
+import { hasText } from "../utils";
 
 const dump = facet<{ source: "memory" | "file"; bytes: number }>("dump");
 
@@ -27,7 +28,7 @@ const clip = HttpRouter.add(
 	"/api/clip",
 	Effect.gen(function* () {
 		const url = (yield* searchParams).get("url");
-		if (!url) return text(`Value '${url}' is not a valid URL`, 400);
+		if (!hasText(url)) return text(`Value '${url}' is not a valid URL`, 400);
 		return HttpServerResponse.redirect(`/${url}`, { status: 302 });
 	}),
 );
@@ -74,7 +75,7 @@ const dbDump = HttpRouter.add(
 		const fs = yield* FileSystem.FileSystem;
 		const snapshot = yield* snapshotDatabase().pipe(dump.timed("snapshot"));
 		dump.set({ source: snapshot.source, bytes: snapshot.bytes });
-		const filename = `yazzy-dump-${new Date().toISOString()}.sqlite3`;
+		const filename = `yazzy-dump-${DateTime.formatIso(yield* DateTime.now)}.sqlite3`;
 		// The stream's finalizer removes the copy when the response finishes or
 		// the client disconnects, so no TTL can outlive it.
 		const body = fs
@@ -106,10 +107,10 @@ const og = HttpRouter.add(
 	Effect.gen(function* () {
 		const params = yield* searchParams;
 		const articleUrl = params.get("url");
-		if (!articleUrl) return text("Missing url parameter", 400);
+		if (!hasText(articleUrl)) return text("Missing url parameter", 400);
 
 		const article = yield* (yield* ArticleStore).get(articleUrl);
-		if (!article) return text("Article not found", 404);
+		if (article === undefined) return text("Article not found", 404);
 
 		const png = yield* (yield* OgImage).render({
 			hostname: new URL(article.url).hostname.replace("www.", ""),

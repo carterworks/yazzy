@@ -3,6 +3,7 @@ import { Effect, Layer, Option, Redacted } from "effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { AppConfig, DEFAULT_CLIP_LIMITS } from "../app/AppConfig";
 import { Summarizer } from "./summarizer";
+import { Telemetry } from "./telemetry";
 
 const MODEL_REQUESTED = "openai/gpt-oss-120b:presto";
 const MODEL_FALLBACKS = [
@@ -60,7 +61,9 @@ async function summarize(text: string, options: Options): Promise<string> {
 		}),
 	);
 	const layer = Summarizer.layer.pipe(
-		Layer.provide(Layer.mergeAll(config, FetchHttpClient.layer)),
+		Layer.provide(
+			Layer.mergeAll(config, FetchHttpClient.layer, Telemetry.layer),
+		),
 	);
 	return Effect.runPromise(
 		Summarizer.use((summarizer) => summarizer.summarize(text)).pipe(

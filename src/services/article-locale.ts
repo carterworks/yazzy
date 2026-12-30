@@ -1,5 +1,6 @@
 import { parseHTML } from "linkedom";
 import type { ReadablePage } from "../types";
+import { hasText } from "../utils";
 
 // TypeScript's Intl declarations do not yet include this standard API.
 interface TextLocale extends Intl.Locale {
@@ -21,11 +22,12 @@ export function applyLocalDirections(content: string): string {
 	for (const element of Array.from(
 		document.body.querySelectorAll("[lang]:not([dir])"),
 	)) {
-		if (element.closest("pre, code, bdi, bdo")) continue;
+		if (element.closest("pre, code, bdi, bdo") !== null) continue;
 		const language = element.getAttribute("lang")?.trim();
-		const direction =
-			language && parseLocale(language)?.getTextInfo().direction;
-		if (direction) element.setAttribute("dir", direction);
+		const direction = hasText(language)
+			? parseLocale(language)?.getTextInfo().direction
+			: undefined;
+		if (direction !== undefined) element.setAttribute("dir", direction);
 	}
 	return document.body.innerHTML;
 }
@@ -37,7 +39,7 @@ export function getArticleLocale(
 	const normalizeText = (text: string | null) =>
 		text?.replace(/\s+/g, " ").trim() ?? "";
 	let contentParagraph = "";
-	if (content) {
+	if (hasText(content)) {
 		const paragraphs = parseHTML(content).document.querySelectorAll("p");
 		for (let index = 0; index < paragraphs.length; index++) {
 			const text = normalizeText(paragraphs[index]?.textContent ?? null);
@@ -45,12 +47,12 @@ export function getArticleLocale(
 		}
 	}
 	let sourceParagraph: Element | undefined;
-	if (contentParagraph) {
+	if (contentParagraph !== "") {
 		const paragraphs = document.querySelectorAll("p");
 		for (let index = 0; index < paragraphs.length; index++) {
 			const paragraph = paragraphs[index];
 			if (
-				paragraph &&
+				paragraph !== undefined &&
 				normalizeText(paragraph.textContent) === contentParagraph
 			) {
 				sourceParagraph = paragraph;
@@ -75,7 +77,7 @@ export function getArticleLocale(
 	)
 		.trim()
 		.toLowerCase();
-	const locale = languageTag ? parseLocale(languageTag) : undefined;
+	const locale = hasText(languageTag) ? parseLocale(languageTag) : undefined;
 	const direction =
 		sourceDirection === "rtl" ||
 		sourceDirection === "ltr" ||

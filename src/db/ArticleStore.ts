@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect";
+import { Context, DateTime, Effect, Layer, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { facet } from "../services/telemetry";
@@ -24,12 +24,19 @@ interface ArticleRow {
 	readonly summary: string | null;
 }
 
+const storedDate = (epochMillis: number | null): Date | undefined =>
+	Option.fromNullOr(epochMillis).pipe(
+		Option.flatMap(DateTime.make),
+		Option.map(DateTime.toDateUtc),
+		Option.getOrUndefined,
+	);
+
 function toReadablePage(row: ArticleRow): ReadablePage {
 	return {
 		...row,
 		direction: row.direction as ReadablePage["direction"],
-		published: row.published === null ? undefined : new Date(row.published),
-		createdAt: row.createdAt === null ? undefined : new Date(row.createdAt),
+		published: storedDate(row.published),
+		createdAt: storedDate(row.createdAt),
 		tags: (row.tags ?? "").split(LIST_DELIMITER),
 	};
 }
@@ -47,8 +54,10 @@ function toRow(article: ReadablePage) {
 	// Left out rather than null, so createdAt still gets its column default.
 	if (article.language !== undefined) row["language"] = article.language;
 	if (article.direction !== undefined) row["direction"] = article.direction;
-	if (article.published) row["published"] = article.published.getTime();
-	if (article.createdAt) row["createdAt"] = article.createdAt.getTime();
+	if (article.published !== undefined)
+		row["published"] = article.published.getTime();
+	if (article.createdAt !== undefined)
+		row["createdAt"] = article.createdAt.getTime();
 	if (article.summary !== undefined) row["summary"] = article.summary;
 	return row;
 }
@@ -72,7 +81,7 @@ export interface ArticleStoreShape {
 export class ArticleStore extends Context.Service<
 	ArticleStore,
 	ArticleStoreShape
->()("yazzy/ArticleStore") {
+>()("yazzy/db/ArticleStore") {
 	static readonly layer = Layer.effect(
 		ArticleStore,
 		Effect.gen(function* () {
@@ -89,7 +98,7 @@ export class ArticleStore extends Context.Service<
 							telemetry.timed("lookup"),
 						);
 					telemetry.set({ hit: row !== undefined });
-					return row ? toReadablePage(row) : undefined;
+					return row === undefined ? undefined : toReadablePage(row);
 				}),
 				setSummary: Effect.fn("ArticleStore.setSummary")(
 					function* (url, summary) {

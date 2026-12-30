@@ -1,3 +1,5 @@
+// Effect's FileSystem can't report free space.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { statfs } from "node:fs/promises";
 import {
 	Context,
@@ -98,7 +100,7 @@ interface DumpGuardShape {
  * second finalizer can never clear the lock a later dump now owns.
  */
 export class DumpGuard extends Context.Service<DumpGuard, DumpGuardShape>()(
-	"yazzy/DumpGuard",
+	"yazzy/db/snapshot/DumpGuard",
 ) {
 	static readonly layer = Layer.effect(
 		DumpGuard,
@@ -132,7 +134,7 @@ const takeSnapshot = (freeBytes: FreeBytes) =>
 			const needed = bytes + marginFor(bytes);
 			const available = yield* freeBytes(directory);
 			if (available < needed) {
-				return yield* Effect.fail(new NotEnoughSpace({ available, needed }));
+				return yield* new NotEnoughSpace({ available, needed });
 			}
 		}
 		// Beside the database, so a large copy lands on the volume that has room for it.
@@ -166,7 +168,7 @@ export const snapshotDatabase = (freeBytes: FreeBytes = diskFreeBytes) =>
 	Effect.gen(function* () {
 		const guard = yield* DumpGuard;
 		const token = yield* guard.acquire;
-		if (token === null) return yield* Effect.fail(new DumpBusy());
+		if (token === null) return yield* new DumpBusy();
 		return yield* takeSnapshot(freeBytes).pipe(
 			Effect.map((snapshot) => ({
 				...snapshot,

@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { Effect, Layer, Stream } from "effect";
+import { Cause, Effect, Layer, Stream } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { WideEvent } from "../http/WideEvent";
-import { beginRequest, CurrentRequest, event, facet, log } from "./telemetry";
+import {
+	CurrentRequest,
+	event,
+	facet,
+	log,
+	type RequestEvent,
+	Telemetry,
+} from "./telemetry";
 
 type Line = Record<string, unknown>;
 
@@ -24,19 +31,38 @@ afterEach(async () => {
 	await Promise.all(disposers.splice(0).map((dispose) => dispose()));
 });
 
+const withTelemetry = <A, E>(effect: Effect.Effect<A, E, Telemetry>) =>
+	Effect.runPromise(Effect.provide(effect, Telemetry.layer));
+
+const beginRequest = (path: string) =>
+	Telemetry.use((telemetry) =>
+		telemetry.beginRequest({
+			method: "GET",
+			path,
+			route: path,
+			header: () => undefined,
+		}),
+	);
+
 const requestEvents = () => lines.filter((l) => l["event"] === "http.request");
 
 function serve(
-	handler: Effect.Effect<HttpServerResponse.HttpServerResponse>,
+	handler: Effect.Effect<
+		HttpServerResponse.HttpServerResponse,
+		never,
+		Telemetry
+	>,
 	init: {
 		url?: string;
 		headers?: Record<string, string>;
 		route?: `/${string}` | "*";
+		signal?: AbortSignal;
 	} = {},
 ) {
 	const web = HttpRouter.toWebHandler(
 		HttpRouter.add("GET", init.route ?? "/some/:path", handler).pipe(
 			Layer.provide(WideEvent.layer),
+			Layer.provideMerge(Telemetry.layer),
 		),
 		{ disableLogger: true },
 	);
@@ -44,6 +70,7 @@ function serve(
 	return web.handler(
 		new Request(init.url ?? "http://localhost/some/path", {
 			headers: init.headers,
+			signal: init.signal,
 		}),
 	);
 }
@@ -146,6 +173,21 @@ describe("request events", () => {
 	});
 });
 
+test("a client that hangs up before the answer is logged as 499", async () => {
+	const client = new AbortController();
+	const answer = serve(Effect.never, { signal: client.signal });
+	await Bun.sleep(10);
+	client.abort();
+	await answer.catch(() => undefined);
+	await Bun.sleep(10);
+	expect(requestEvents()).toHaveLength(1);
+	expect(requestEvents()[0]).toMatchObject({
+		level: "info",
+		outcome: "aborted",
+		"http.response.status_code": 499,
+	});
+});
+
 describe("request ids", () => {
 	test("reuses a well-formed incoming x-request-id", async () => {
 		const response = await serve(
@@ -240,29 +282,24 @@ describe("facets", () => {
 	});
 
 	test("concurrent effects record into their own request", async () => {
-		const begin = (path: string) =>
-			beginRequest({
-				method: "GET",
-				path,
-				route: path,
-				header: () => undefined,
-			});
-		const first = begin("/first");
-		const second = begin("/second");
-		const work = (color: string, request: typeof first) =>
+		const work = (color: string, request: RequestEvent) =>
 			Effect.gen(function* () {
 				yield* Effect.sleep(5).pipe(widget.timed("dry"));
 				widget.set({ color });
 				event.error(new Error(color));
 			}).pipe(Effect.provideService(CurrentRequest, request.state));
 
-		await Effect.runPromise(
-			Effect.all([work("green", first), work("blue", second)], {
-				concurrency: "unbounded",
+		await withTelemetry(
+			Effect.gen(function* () {
+				const first = yield* beginRequest("/first");
+				const second = yield* beginRequest("/second");
+				yield* Effect.all([work("green", first), work("blue", second)], {
+					concurrency: "unbounded",
+				});
+				yield* first.finish(200, 0);
+				yield* second.finish(200, 0);
 			}),
 		);
-		first.finish(200, 0);
-		second.finish(200, 0);
 
 		const [a, b] = requestEvents();
 		expect(a).toMatchObject({
@@ -280,18 +317,16 @@ describe("facets", () => {
 	});
 
 	test("work done after the event was written is ignored", async () => {
-		const request = beginRequest({
-			method: "GET",
-			path: "/late",
-			route: "/late",
-			header: () => undefined,
-		});
-		const work = Effect.sync(() => widget.set({ color: "late" })).pipe(
-			Effect.provideService(CurrentRequest, request.state),
+		await withTelemetry(
+			Effect.gen(function* () {
+				const request = yield* beginRequest("/late");
+				yield* request.finish(200, 0);
+				yield* Effect.sync(() => widget.set({ color: "late" })).pipe(
+					Effect.provideService(CurrentRequest, request.state),
+				);
+				yield* request.finish(500, 0);
+			}),
 		);
-
-		request.finish(200, 0);
-		await Effect.runPromise(work);
 
 		const events = requestEvents().filter((l) => l["url.path"] === "/late");
 		expect(events).toHaveLength(1);
@@ -322,7 +357,7 @@ describe("errors", () => {
 		const cause = new TypeError("connection refused");
 		const failure = new UpstreamBrokeError("could not fetch", { cause });
 		const response = await serve(
-			Effect.sync(() => {
+			Effect.sync((): HttpServerResponse.HttpServerResponse => {
 				throw failure;
 			}),
 		);
@@ -403,6 +438,16 @@ describe("errors", () => {
 		});
 	});
 
+	test("an error that can't be described never fails the request", async () => {
+		const response = await serve(
+			Effect.sync(() => {
+				event.error(Object.create(null));
+				return HttpServerResponse.text("still fine");
+			}),
+		);
+		expect(await response.text()).toBe("still fine");
+	});
+
 	test("a broken log sink never fails the request", async () => {
 		consoleSpy.mockImplementation(() => {
 			throw new Error("stdout is gone");
@@ -418,9 +463,9 @@ describe("log lines", () => {
 	test("carry the request id when written during a request", async () => {
 		let id: string | undefined;
 		const response = await serve(
-			Effect.sync(() => {
+			Effect.gen(function* () {
 				id = event.id();
-				log.warn("cache miss storm", { count: 3 });
+				yield* log.warn("cache miss storm", { count: 3 });
 				return HttpServerResponse.text("ok");
 			}),
 		);
@@ -434,9 +479,35 @@ describe("log lines", () => {
 		});
 	});
 
-	test("debug lines are dropped at the default level", () => {
-		log.debug("noisy detail");
-		log.info("useful detail");
-		expect(lines.map((l) => l["msg"])).toEqual(["useful detail"]);
+	test("debug lines are dropped at the default level", async () => {
+		await withTelemetry(
+			Effect.andThen(log.debug("noisy detail"), log.info("useful detail")),
+		);
+		expect(
+			lines.filter((l) => l["event"] === "log").map((l) => l["msg"]),
+		).toEqual(["useful detail"]);
+	});
+
+	test("Effect's own logs are lines of the same shape", async () => {
+		const response = await serve(
+			Effect.logWarning(
+				"Retrying https://a.test/x?token=hush-marker",
+				Cause.fail(new UpstreamBrokeError("refused")),
+			).pipe(
+				Effect.annotateLogs({ module: "exporter", level: "shadowed" }),
+				Effect.as(HttpServerResponse.text("ok")),
+			),
+			{ headers: { "x-request-id": "effect-log" } },
+		);
+		await response.text();
+		expect(lines.filter((l) => l["event"] === "log")).toEqual([
+			expect.objectContaining({
+				level: "warn",
+				msg: "Retrying https://a.test/x?[redacted]",
+				"request.id": "effect-log",
+				module: "exporter",
+				"error.type": "UpstreamBrokeError",
+			}),
+		]);
 	});
 });

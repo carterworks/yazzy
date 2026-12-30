@@ -185,7 +185,12 @@ describe("request spans", () => {
 });
 
 describe("OTLP export", () => {
-	test("sends the request's spans to the configured collector", async () => {
+	/** What a collector receives for one request with `exporters` turned on. */
+	async function exported(
+		exporters: Record<string, string>,
+		traceId: string,
+		status = 200,
+	) {
 		const received: { path: string; body: string }[] = [];
 		const collector = Bun.serve({
 			port: 0,
@@ -194,20 +199,19 @@ describe("OTLP export", () => {
 					path: new URL(request.url).pathname,
 					body: await request.text(),
 				});
-				return Response.json({});
+				return Response.json({}, { status });
 			},
 		});
 		const otel = ConfigProvider.layerAdd(
 			ConfigProvider.fromEnv({
 				env: {
 					OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${collector.port}`,
-					OTEL_TRACES_EXPORTER: "otlp",
+					...exporters,
 				},
 			}),
 			{ asPrimary: true },
 		);
 		const web = webHandler(otel);
-		const traceId = "fedcba9876543210fedcba9876543210";
 		try {
 			const response = await web.handler(
 				new Request("http://localhost/api/article-count", {
@@ -219,11 +223,48 @@ describe("OTLP export", () => {
 			await web.dispose();
 			await collector.stop();
 		}
+		return (path: string) =>
+			received.filter((sent) => sent.path === path).map(({ body }) => body);
+	}
 
-		const traces = received.filter(({ path }) => path === "/v1/traces");
-		expect(traces.length).toBeGreaterThan(0);
-		const sent = traces.map(({ body }) => body).join("\n");
-		expect(sent).toContain('"http.request"');
-		expect(sent).toContain(traceId);
+	test("sends the request's spans to the configured collector", async () => {
+		const traceId = "fedcba9876543210fedcba9876543210";
+		const sent = await exported({ OTEL_TRACES_EXPORTER: "otlp" }, traceId);
+
+		const traces = sent("/v1/traces").join("\n");
+		expect(traces).toContain('"http.request"');
+		expect(traces).toContain(traceId);
+	});
+
+	test("keeps yazzy's own log lines out of exported logs and spans", async () => {
+		const sent = await exported(
+			{ OTEL_TRACES_EXPORTER: "otlp", OTEL_LOGS_EXPORTER: "otlp" },
+			"fedcba9876543210fedcba9876543211",
+		);
+
+		expect(requestEvents()).toHaveLength(1);
+		expect(sent("/v1/logs")).toEqual([]);
+		const events = sent("/v1/traces")
+			.flatMap((body) => JSON.parse(body).resourceSpans)
+			.flatMap((resource) => resource.scopeSpans)
+			.flatMap((scope) => scope.spans)
+			.flatMap((span) => span.events);
+		expect(events).toEqual([]);
+	});
+
+	test("reports a collector that refuses as one JSON line", async () => {
+		await exported(
+			{ OTEL_TRACES_EXPORTER: "otlp", OTEL_LOGS_EXPORTER: "otlp" },
+			"fedcba9876543210fedcba9876543212",
+			400,
+		);
+
+		expect(lines.filter((line) => line["level"] === "warn")).toEqual([
+			expect.objectContaining({
+				event: "log",
+				msg: "Disabling exporter for 60 seconds",
+				module: "OtlpTracer",
+			}),
+		]);
 	});
 });

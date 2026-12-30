@@ -5,6 +5,7 @@ import {
 	getArticleUrlFromPath,
 	getOgDescription,
 	getPlainTextSummary,
+	hasText,
 	publicOrigin,
 } from "./utils";
 
@@ -92,6 +93,21 @@ describe("formatDate", () => {
 
 	test("returns an empty string for an invalid date instead of throwing", () => {
 		expect(formatDate(new Date("19 minutes ago"))).toBe("");
+	});
+});
+
+describe("hasText", () => {
+	test("is false only for null, undefined and the empty string", () => {
+		expect([null, undefined, ""].map((value) => hasText(value))).toEqual([
+			false,
+			false,
+			false,
+		]);
+		expect([" ", "0", "text"].map((value) => hasText(value))).toEqual([
+			true,
+			true,
+			true,
+		]);
 	});
 });
 

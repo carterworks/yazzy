@@ -1,4 +1,5 @@
 import type { PropsWithChildren } from "hono/jsx";
+import { hasText } from "../utils";
 
 const BUTTON_BASE = [
 	"px-2 py-1",
@@ -35,7 +36,7 @@ export const Button = ({
 	const className = [...BUTTON_BASE, BUTTON_VARIANTS[variant], extraClasses]
 		.filter(Boolean)
 		.join(" ");
-	return type === "link" && href ? (
+	return type === "link" && hasText(href) ? (
 		<a class={className} href={href} {...rest}>
 			{children}
 		</a>

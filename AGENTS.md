@@ -2,7 +2,8 @@
 
 - Run Bun, tests and `bun run check` inside `nix develop`. The tests need Bun 1.4 or newer, and the dev shell pins it from the `Dockerfile`.
 - Use `podman`, not docker. It is in the dev shell.
-- `bun run check` runs tsc, oxlint and oxfmt, and so does the lefthook pre-commit hook. Never commit with `--no-verify`.
+- `bun run check` runs tsc, the Effect language service (its warnings fail the check), oxlint and oxfmt, and so does the lefthook pre-commit hook. Never commit with `--no-verify`.
+- `src/tsconfig.json` holds the app to stricter Effect rules than the root `tsconfig.json`, which covers tests and scripts. A file must belong to only one of them: the Effect CLI crashes when they overlap.
 - User-facing behavior is pinned by the contract suite in `test/contract/` (see “Contract tests” in `README.md`). Any change to server internals must pass both:
   - `bun run test:contract`
   - `bun run test:contract:container`

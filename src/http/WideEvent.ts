@@ -6,9 +6,9 @@ import type { HttpServerRequest as Request } from "effect/http/HttpServerRequest
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import {
-	beginRequest,
 	CurrentRequest,
 	type RequestEvent,
+	Telemetry,
 } from "../services/telemetry";
 
 // What nginx logs when the client hangs up before the response is ready.
@@ -27,7 +27,7 @@ function pathOf(request: Request): string {
 function finishWithBody(
 	event: RequestEvent,
 	response: HttpServerResponse.HttpServerResponse,
-): HttpServerResponse.HttpServerResponse {
+): Effect.Effect<HttpServerResponse.HttpServerResponse> {
 	const { body, status } = response;
 	switch (body._tag) {
 		case "Stream": {
@@ -39,32 +39,34 @@ function finishWithBody(
 					}),
 				),
 				Stream.onExit((exit) =>
-					Effect.sync(() => {
+					Effect.suspend(() => {
 						const aborted = Exit.hasInterrupts(exit);
 						if (Exit.isFailure(exit) && !aborted) {
 							event.fail(Cause.squash(exit.cause));
 						}
-						event.finish(status, bytes, aborted);
+						return event.finish(status, bytes, aborted);
 					}),
 				),
 			);
-			return HttpServerResponse.setBody(
-				response,
-				HttpBody.stream(counted, body.contentType, body.contentLength),
+			return Effect.succeed(
+				HttpServerResponse.setBody(
+					response,
+					HttpBody.stream(counted, body.contentType, body.contentLength),
+				),
 			);
 		}
 		case "Uint8Array":
-			event.finish(status, body.contentLength);
-			return response;
+			return Effect.as(event.finish(status, body.contentLength), response);
 		case "Raw":
-			event.finish(
-				status,
-				body.contentLength ?? Number(response.headers["content-length"] ?? 0),
+			return Effect.as(
+				event.finish(
+					status,
+					body.contentLength ?? Number(response.headers["content-length"] ?? 0),
+				),
+				response,
 			);
-			return response;
 		default:
-			event.finish(status, 0);
-			return response;
+			return Effect.as(event.finish(status, 0), response);
 	}
 }
 
@@ -72,52 +74,60 @@ function finishWithBody(
  * Wraps each route in its wide event and its `http.request` span. Facets and
  * `event.error` inside the route find the event through `CurrentRequest`.
  */
-export const WideEvent = HttpRouter.middleware((app) =>
+export const WideEvent = HttpRouter.middleware(
 	Effect.gen(function* () {
-		const request = yield* HttpServerRequest.HttpServerRequest;
-		const { route } = yield* HttpRouter.RouteContext;
-		const event = beginRequest({
-			method: request.method,
-			path: pathOf(request),
-			route: route.path,
-			header: (name) => request.headers[name],
-		});
-		const response = yield* app.pipe(
-			Effect.tap((response) =>
-				Effect.annotateCurrentSpan(
-					"http.response.status_code",
-					response.status,
-				),
-			),
-			Effect.provideService(CurrentRequest, event.state),
-			Effect.withSpan("http.request", {
-				kind: "server",
-				parent: Option.getOrUndefined(
-					HttpTraceContext.fromHeaders(request.headers),
-				),
-				attributes: {
-					"http.request.method": request.method,
-					"http.route": route.path,
-					"request.id": event.id,
-				},
-			}),
-			Effect.onError((cause) =>
-				Effect.sync(() => {
-					if (Cause.hasInterruptsOnly(cause)) {
-						event.finish(CLIENT_CLOSED_REQUEST, 0, true);
-						return;
-					}
-					event.fail(Cause.squash(cause));
-					event.finish(500, 0);
+		const { beginRequest } = yield* Telemetry;
+		return (app) =>
+			// Only the route can be interrupted, so nothing comes between its
+			// answer and the event that records it.
+			Effect.uninterruptibleMask((restore) =>
+				Effect.gen(function* () {
+					const request = yield* HttpServerRequest.HttpServerRequest;
+					const { route } = yield* HttpRouter.RouteContext;
+					const event = yield* beginRequest({
+						method: request.method,
+						path: pathOf(request),
+						route: route.path,
+						header: (name) => request.headers[name],
+					});
+					const response = yield* app.pipe(
+						Effect.tap((response) =>
+							Effect.annotateCurrentSpan(
+								"http.response.status_code",
+								response.status,
+							),
+						),
+						Effect.provideService(CurrentRequest, event.state),
+						Effect.withSpan("http.request", {
+							kind: "server",
+							parent: Option.getOrUndefined(
+								HttpTraceContext.fromHeaders(request.headers),
+							),
+							attributes: {
+								"http.request.method": request.method,
+								"http.route": route.path,
+								"request.id": event.id,
+							},
+						}),
+						restore,
+						Effect.onError((cause) =>
+							Effect.suspend(() => {
+								if (Cause.hasInterruptsOnly(cause)) {
+									return event.finish(CLIENT_CLOSED_REQUEST, 0, true);
+								}
+								event.fail(Cause.squash(cause));
+								return event.finish(500, 0);
+							}),
+						),
+					);
+					return yield* finishWithBody(
+						event,
+						HttpServerResponse.setHeaders(response, {
+							"X-Request-Id": event.id,
+							"X-Response-Time": yield* event.elapsed,
+						}),
+					);
 				}),
-			),
-		);
-		return finishWithBody(
-			event,
-			HttpServerResponse.setHeaders(response, {
-				"X-Request-Id": event.id,
-				"X-Response-Time": event.elapsed(),
-			}),
-		);
+			);
 	}),
 );

@@ -30,7 +30,7 @@ export class Markdown extends Context.Service<
 		/** Converts article HTML to Markdown, resolving links against `url`. */
 		readonly fromHtml: (html: string, url: string) => Effect.Effect<string>;
 	}
->()("yazzy/Markdown") {
+>()("yazzy/services/markdown") {
 	static readonly layer = Layer.succeed(
 		Markdown,
 		Markdown.of({

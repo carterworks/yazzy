@@ -8,6 +8,7 @@ import { Markdown } from "../services/markdown";
 import { OgImage } from "../services/og-image";
 import { PublicFetch } from "../services/public-fetch";
 import { Summarizer } from "../services/summarizer";
+import { Telemetry } from "../services/telemetry";
 import { AppConfig } from "./AppConfig";
 import { Observability } from "./observability";
 
@@ -27,4 +28,5 @@ export const AppLayer = Layer.mergeAll(
 	DumpGuard.layer,
 ).pipe(
 	Layer.provideMerge(Layer.mergeAll(AppConfig.layer, FetchHttpClient.layer)),
+	Layer.provideMerge(Telemetry.layer),
 );

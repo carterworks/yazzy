@@ -44,7 +44,7 @@ All commands are run from the root of the project, from a terminal:
 | `bun run build`                   | Builds the css to `public/styles.min.css` and both servers to `dist/` |
 | `bun run start`                   | Runs the built server on Bun                                          |
 | `bun run start:node`              | Runs the built server on Node                                         |
-| `bun run check`                   | Type-checks, lints and formats the project                            |
+| `bun run check`                   | Type-checks (Effect warnings fail), lints and formats the project     |
 | `bun run test`                    | Runs the unit tests                                                   |
 | `bun run test:contract`           | Runs the contract tests against a production build                    |
 | `bun run test:contract:container` | Runs the contract tests against the `Dockerfile` image                |
