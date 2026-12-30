@@ -211,7 +211,7 @@ export class Summarizer extends Context.Service<
 					)(body);
 				}).pipe(
 					Effect.mapError((cause) =>
-						cause instanceof SummaryError
+						Schema.is(SummaryError)(cause)
 							? cause
 							: new SummaryError({
 									message: cause.message,
