@@ -109,7 +109,7 @@ function firstHeader(headers: Headers, name: string): string | undefined {
  */
 export function publicOrigin(
 	request: Pick<Request, "url" | "headers">,
-	baseUrl = process.env["BASE_URL"],
+	baseUrl: string | undefined,
 ): string {
 	if (baseUrl) {
 		try {

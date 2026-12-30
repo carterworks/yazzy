@@ -36,6 +36,7 @@
 					"newPromise": "warning",
 					"nodeBuiltinImport": "warning",
 					"preferSchemaOverJson": "warning",
+					"processEnv": "warning",
 					"processEnvInEffect": "warning",
 					"redundantSchemaTagIdentifier": "warning",
 					"returnEffectInGen": "warning",
