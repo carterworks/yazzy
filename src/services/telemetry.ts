@@ -1,5 +1,3 @@
-// Off until the conditions below are made explicit.
-// @effect-diagnostics strictBooleanExpressions:off
 import {
 	Cause,
 	Clock,
@@ -111,7 +109,7 @@ function current(): RequestState | undefined {
 
 function active(): RequestState | undefined {
 	const state = current();
-	return state && !state.done ? state : undefined;
+	return state?.done === false ? state : undefined;
 }
 
 // ---------- output ----------
@@ -140,8 +138,9 @@ function formatPretty(record: Fields): string {
 		.filter(([key, value]) => !skip.has(key) && value !== undefined)
 		.map(([key, value]) => `${key}=${JSON.stringify(value)}`)
 		.join(" ");
-	const stack = record["error.stack"] ? `\n${record["error.stack"]}` : "";
-	return `${time} ${level} ${headline}${rest ? `  ${rest}` : ""}${stack}`;
+	const stack =
+		record["error.stack"] === undefined ? "" : `\n${record["error.stack"]}`;
+	return `${time} ${level} ${headline}${rest === "" ? "" : `  ${rest}`}${stack}`;
 }
 
 /** One of yazzy's own lines, as the message of an Effect log. */
@@ -241,7 +240,7 @@ function describeError(err: unknown): Fields {
 		"error.type": err.name || err.constructor.name,
 		"error.message": redact(err.message),
 	};
-	if (err.stack) described["error.stack"] = redact(err.stack);
+	if (hasText(err.stack)) described["error.stack"] = redact(err.stack);
 	const causes: { type: string; message: string }[] = [];
 	let cause: unknown = err.cause;
 	while (cause !== undefined && causes.length < 5) {
@@ -252,7 +251,7 @@ function describeError(err: unknown): Fields {
 		);
 		cause = cause instanceof Error ? cause.cause : undefined;
 	}
-	if (causes.length) described["error.causes"] = causes;
+	if (causes.length > 0) described["error.causes"] = causes;
 	return described;
 }
 
@@ -265,7 +264,9 @@ function recordError(state: RequestState, err: unknown): void {
 const serviceStart = (level: Level): Fields => ({
 	"service.name": pkg.name,
 	"service.version": pkg.version,
-	"process.runtime.name": globalThis.process?.versions?.bun ? "bun" : "node",
+	"process.runtime.name": hasText(globalThis.process?.versions?.bun)
+		? "bun"
+		: "node",
 	"process.runtime.version":
 		globalThis.process?.versions?.bun ?? globalThis.process?.version,
 	"process.pid": globalThis.process?.pid,
@@ -341,12 +342,14 @@ function requestIds(header: (name: string) => string | undefined): {
 	traceId?: string;
 } {
 	const traceId = header("traceparent")?.trim().match(TRACEPARENT)?.[1];
-	const validTraceId = traceId && !/^0+$/.test(traceId) ? traceId : undefined;
+	const validTraceId =
+		hasText(traceId) && !/^0+$/.test(traceId) ? traceId : undefined;
 	const incoming = header("x-request-id")?.trim();
-	if (incoming && REQUEST_ID.test(incoming)) {
+	if (hasText(incoming) && REQUEST_ID.test(incoming)) {
 		return { id: incoming, traceId: validTraceId };
 	}
-	if (validTraceId) return { id: validTraceId, traceId: validTraceId };
+	if (validTraceId !== undefined)
+		return { id: validTraceId, traceId: validTraceId };
 	const bytes = crypto.getRandomValues(new Uint8Array(8));
 	return {
 		id: Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(""),
@@ -361,7 +364,7 @@ const addDuration = (
 	start: bigint,
 ) =>
 	Effect.map(millisSince(start), (elapsed) => {
-		if (!state || state.done) return;
+		if (state === undefined || state.done) return;
 		const previous = Number(state.fields.get(key) ?? 0);
 		state.fields.set(key, round(previous + elapsed));
 	});
@@ -379,7 +382,7 @@ export function facet<F extends { [K in keyof F]: Scalar }>(
 	return {
 		set(fields) {
 			const state = active();
-			if (!state) return;
+			if (state === undefined) return;
 			for (const [key, value] of Object.entries(fields)) {
 				if (value !== undefined) state.fields.set(`${name}.${key}`, value);
 			}
@@ -399,7 +402,7 @@ export const event = {
 	/** Marks the current request as failed. The first error recorded wins. */
 	error(err: unknown): void {
 		const state = active();
-		if (state) recordError(state, err);
+		if (state !== undefined) recordError(state, err);
 	},
 	id(): string | undefined {
 		return active()?.id;
@@ -456,7 +459,7 @@ const makeBeginRequest = (write: Write) =>
 		const finish = Effect.fnUntraced(function* (
 			status: number,
 			bodyBytes: number,
-			aborted = false,
+			aborted: boolean = false,
 		) {
 			if (state.done) return;
 			state.done = true;
