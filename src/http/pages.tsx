@@ -1,4 +1,4 @@
-import { Cause, Effect, Layer, Option } from "effect";
+import { Cause, Effect, Exit, Layer, Option } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -149,11 +149,10 @@ const clip = HttpRouter.add(
 					? Effect.succeed(cached)
 					: clipper.clip(url).pipe(Effect.tap(store.insert)),
 			),
-			Effect.catchCause((cause) => Effect.fail(Cause.squash(cause))),
-			Effect.result,
+			Effect.exit,
 		);
-		if (clipped._tag === "Failure") {
-			const error = clipped.failure;
+		if (Exit.isFailure(clipped)) {
+			const error = Cause.squash(clipped.cause);
 			event.error(error);
 			return yield* render(
 				<ErrorPage
@@ -164,7 +163,7 @@ const clip = HttpRouter.add(
 				clipFailureStatus(error),
 			);
 		}
-		const article = clipped.success;
+		const article = clipped.value;
 
 		const summaryMarkdown = article.summary
 			? yield* (yield* Markdown).fromHtml(article.summary, article.url)
