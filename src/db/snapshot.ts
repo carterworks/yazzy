@@ -98,7 +98,7 @@ interface DumpGuardShape {
  * second finalizer can never clear the lock a later dump now owns.
  */
 export class DumpGuard extends Context.Service<DumpGuard, DumpGuardShape>()(
-	"yazzy/DumpGuard",
+	"yazzy/db/snapshot/DumpGuard",
 ) {
 	static readonly layer = Layer.effect(
 		DumpGuard,

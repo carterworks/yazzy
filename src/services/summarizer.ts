@@ -164,7 +164,7 @@ export class Summarizer extends Context.Service<
 		/** Wraps an article's text in the summary prompt and returns sanitized HTML. */
 		readonly summarize: (text: string) => Effect.Effect<string, SummaryError>;
 	}
->()("yazzy/Summarizer") {
+>()("yazzy/services/summarizer") {
 	static readonly layer = Layer.effect(
 		Summarizer,
 		Effect.gen(function* () {

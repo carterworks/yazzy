@@ -332,7 +332,7 @@ export class Clipper extends Context.Service<
 		/** Downloads a page within the clip limits and extracts its article. */
 		readonly clip: (url: URL) => Effect.Effect<ReadablePage, ClipError>;
 	}
->()("yazzy/Clipper") {
+>()("yazzy/services/clipper") {
 	static readonly layer = Layer.effect(
 		Clipper,
 		Effect.gen(function* () {

@@ -379,7 +379,7 @@ const takumiLayer = <R>(
 
 /** Renders the Open Graph image without touching the network. */
 export class OgImage extends Context.Service<OgImage, OgImageService>()(
-	"yazzy/OgImage",
+	"yazzy/services/og-image/OgImage",
 ) {
 	/** Takumi's native binding. */
 	static readonly takumi = takumiLayer(this, loadNativeTakumi);

@@ -12,6 +12,7 @@
 					"catchUnfailableEffect": "warning",
 					"cryptoRandomUUID": "warning",
 					"cryptoRandomUUIDInEffect": "warning",
+					"deterministicKeys": "warning",
 					"effectDoNotation": "warning",
 					"effectFnOpportunity": "warning",
 					"effectMapFlatten": "warning",

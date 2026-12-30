@@ -70,7 +70,7 @@ export const appConfig = Config.all({
 
 /** yazzy's settings, read once from the environment under today's variable names. */
 export class AppConfig extends Context.Service<AppConfig, AppConfigShape>()(
-	"yazzy/AppConfig",
+	"yazzy/app/AppConfig",
 ) {
 	static readonly layer = Layer.effect(
 		AppConfig,

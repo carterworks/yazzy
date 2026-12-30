@@ -72,7 +72,7 @@ export interface ArticleStoreShape {
 export class ArticleStore extends Context.Service<
 	ArticleStore,
 	ArticleStoreShape
->()("yazzy/ArticleStore") {
+>()("yazzy/db/ArticleStore") {
 	static readonly layer = Layer.effect(
 		ArticleStore,
 		Effect.gen(function* () {
