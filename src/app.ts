@@ -14,7 +14,7 @@ export const listenOn = Config.all({
 
 const LogListening = Layer.effectDiscard(
 	HttpServer.addressFormattedWith((address) =>
-		Effect.sync(() => log.info("Listening", { address })),
+		log.info("Listening", { address }),
 	),
 );
 

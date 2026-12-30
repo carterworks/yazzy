@@ -409,12 +409,13 @@ export class OgImage extends Context.Service<OgImage, OgImageService>()(
 		>,
 	) =>
 		takumiLayer(this, native).pipe(
-			Layer.catchTag("OgImageError", (error) => {
-				log.warn("Rendering OG images with wasm Takumi", {
-					"error.message": error.message,
-				});
-				return takumiLayer(this, loadWasmTakumi);
-			}),
+			Layer.catchTag("OgImageError", (error) =>
+				log
+					.warn("Rendering OG images with wasm Takumi", {
+						"error.message": error.message,
+					})
+					.pipe(Effect.as(takumiLayer(this, loadWasmTakumi)), Layer.unwrap),
+			),
 		);
 
 	/** The renderer the app uses: native Takumi, falling back to wasm. */

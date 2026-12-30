@@ -186,7 +186,11 @@ describe("request spans", () => {
 
 describe("OTLP export", () => {
 	/** What a collector receives for one request with `exporters` turned on. */
-	async function exported(exporters: Record<string, string>, traceId: string) {
+	async function exported(
+		exporters: Record<string, string>,
+		traceId: string,
+		status = 200,
+	) {
 		const received: { path: string; body: string }[] = [];
 		const collector = Bun.serve({
 			port: 0,
@@ -195,7 +199,7 @@ describe("OTLP export", () => {
 					path: new URL(request.url).pathname,
 					body: await request.text(),
 				});
-				return Response.json({});
+				return Response.json({}, { status });
 			},
 		});
 		const otel = ConfigProvider.layerAdd(
@@ -246,5 +250,21 @@ describe("OTLP export", () => {
 			.flatMap((scope) => scope.spans)
 			.flatMap((span) => span.events);
 		expect(events).toEqual([]);
+	});
+
+	test("reports a collector that refuses as one JSON line", async () => {
+		await exported(
+			{ OTEL_TRACES_EXPORTER: "otlp", OTEL_LOGS_EXPORTER: "otlp" },
+			"fedcba9876543210fedcba9876543212",
+			400,
+		);
+
+		expect(lines.filter((line) => line["level"] === "warn")).toEqual([
+			expect.objectContaining({
+				event: "log",
+				msg: "Disabling exporter for 60 seconds",
+				module: "OtlpTracer",
+			}),
+		]);
 	});
 });

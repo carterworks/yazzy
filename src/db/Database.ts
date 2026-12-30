@@ -95,7 +95,7 @@ const ready = Layer.effectDiscard(
 		const sql = yield* SqlClient;
 		if (dbPath !== ":memory:") yield* sql`PRAGMA journal_mode=WAL`;
 		yield* migrate();
-		log.info("Database ready", { path: dbPath });
+		yield* log.info("Database ready", { path: dbPath });
 	}),
 );
 

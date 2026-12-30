@@ -1,6 +1,7 @@
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { Effect, Layer, Option } from "effect";
 import { AppConfig } from "../app/AppConfig";
+import { Telemetry } from "../services/telemetry";
 import { ArticleStore } from "./ArticleStore";
 import { Database } from "./Database";
 import { DumpGuard } from "./snapshot";
@@ -24,6 +25,7 @@ export const testDatabase = (dbPath = ":memory:") =>
 				NodeFileSystem.layer,
 				NodePath.layer,
 				DumpGuard.layer,
+				Telemetry.layer,
 			),
 		),
 	);

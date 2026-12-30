@@ -1,10 +1,25 @@
-// Off until this module moves to Effect's Logger, Clock and Schedule.
+// Off until the conditions below are made explicit.
 // @effect-diagnostics strictBooleanExpressions:off
-import { Context, Effect, Fiber } from "effect";
+import {
+	Cause,
+	Clock,
+	Config,
+	Context,
+	Duration,
+	Effect,
+	Fiber,
+	Inspectable,
+	Layer,
+	Logger,
+	LogLevel,
+	References,
+	Schedule,
+} from "effect";
 import pkg from "../../package.json" with { type: "json" };
+import { hasText } from "../utils";
 
 type Scalar = string | number | boolean;
-type Level = "debug" | "info" | "warn" | "error" | "fatal";
+type Level = LogLevel.Severity;
 type Outcome = "ok" | "error" | "aborted";
 type Fields = Record<string, unknown>;
 
@@ -24,13 +39,13 @@ export interface RequestState {
 	done: boolean;
 }
 
-const LEVELS: Record<Level, number> = {
-	debug: 10,
-	info: 20,
-	warn: 30,
-	error: 40,
-	fatal: 50,
-};
+const LEVELS = new Map<string, Level>([
+	["debug", "Debug"],
+	["info", "Info"],
+	["warn", "Warn"],
+	["error", "Error"],
+	["fatal", "Fatal"],
+]);
 
 const RESERVED_NAMESPACES = new Set([
 	"ts",
@@ -50,24 +65,29 @@ const RESERVED_NAMESPACES = new Set([
 	"log",
 ]);
 
-function env(name: string): string | undefined {
-	return globalThis.process?.env?.[name];
-}
+const setting = (name: string) =>
+	Config.String(name).pipe(Config.withDefault(""));
 
-function configuredLevel(): Level {
-	const level = env("LOG_LEVEL")?.toLowerCase();
-	return level && level in LEVELS ? (level as Level) : "info";
-}
+const settings = Config.all({
+	level: setting("LOG_LEVEL").pipe(
+		Config.map((value): Level => LEVELS.get(value.toLowerCase()) ?? "Info"),
+	),
+	pretty: Config.all([setting("LOG_FORMAT"), setting("NODE_ENV")]).pipe(
+		Config.map(([format, mode]) =>
+			format === "" ? mode === "development" : format === "pretty",
+		),
+	),
+	// Anything that isn't a positive number turns the samples off.
+	memoryIntervalMs: Config.String("LOG_MEMORY_INTERVAL_MS").pipe(
+		Config.withDefault("60000"),
+		Config.map(Number),
+	),
+});
 
-function prettyOutput(): boolean {
-	const format = env("LOG_FORMAT");
-	if (format) return format === "pretty";
-	return env("NODE_ENV") === "development";
-}
+const round = (ms: number) => Math.round(ms * 100) / 100;
 
-function round(ms: number): number {
-	return Math.round(ms * 100) / 100;
-}
+const millisSince = (start: bigint) =>
+	Effect.map(Clock.monotonicTimeNanos, (now) => Number(now - start) / 1e6);
 
 function rssBytes(): number | undefined {
 	try {
@@ -124,14 +144,81 @@ function formatPretty(record: Fields): string {
 	return `${time} ${level} ${headline}${rest ? `  ${rest}` : ""}${stack}`;
 }
 
-function write(level: Level, record: Fields): void {
-	if (LEVELS[level] < LEVELS[configuredLevel()]) return;
-	try {
-		console.log(prettyOutput() ? formatPretty(record) : JSON.stringify(record));
-	} catch {
-		// Logging must never take the request down with it.
-	}
+/** One of yazzy's own lines, as the message of an Effect log. */
+class Line {
+	constructor(
+		readonly event: string,
+		/** Called while logging, so that describing a hostile error is guarded too. */
+		readonly fields: () => Fields,
+	) {}
 }
+
+const LINE_KEYS = new Set(["ts", "level", "event", "msg", "request.id"]);
+
+const logFields = (msg: string, fields: Readonly<Fields>): Fields => ({
+	msg,
+	"request.id": current()?.id,
+	...Object.fromEntries(
+		Object.entries(fields).filter(([key]) => !LINE_KEYS.has(key)),
+	),
+});
+
+function toRecord(options: Logger.Options<unknown>): Fields {
+	const { cause, date, fiber, logLevel, message } = options;
+	const messages = Array.isArray(message) ? message : [message];
+	const head = { ts: date.toISOString(), level: logLevel.toLowerCase() };
+	const [line] = messages;
+	if (line instanceof Line) {
+		return { ...head, event: line.event, ...line.fields() };
+	}
+	const msg = messages
+		.map((part) => Inspectable.toStringUnknown(part, 0))
+		.join(" ");
+	return {
+		...head,
+		event: "log",
+		...logFields(redact(msg), fiber.getRef(References.CurrentLogAnnotations)),
+		...(cause.reasons.length === 0 ? {} : describeError(Cause.squash(cause))),
+	};
+}
+
+/** Writes each log at or above `level` to stdout as one of yazzy's lines. */
+function makeLogger(options: {
+	readonly level: Level;
+	readonly pretty: boolean;
+}) {
+	const format = options.pretty
+		? formatPretty
+		: (record: Fields) => JSON.stringify(record);
+	const output = Logger.make((log: Logger.Options<unknown>) =>
+		format(toRecord(log)),
+	).pipe(Logger.withConsoleLog);
+	return Logger.make((log: Logger.Options<unknown>) => {
+		if (LogLevel.isLessThan(log.logLevel, options.level)) return;
+		try {
+			output.log(log);
+		} catch {
+			// Logging must never take the request down with it.
+		}
+	});
+}
+
+type Write = (
+	level: Level,
+	event: string,
+	fields: () => Fields,
+) => Effect.Effect<void>;
+
+// Only yazzy's own logger sees these lines. The current set can also hold the
+// OTLP exporter, which would send clipped URLs and user agents to the
+// collector, and the tracer's, which would copy each line onto the open span.
+const writeTo =
+	(logger: Logger.Logger<unknown, void>, minimum: Level): Write =>
+	(level, event, fields) =>
+		Effect.logWithLevel(level)(new Line(event, fields)).pipe(
+			Effect.provideService(Logger.CurrentLoggers, new Set([logger])),
+			Effect.provideService(References.MinimumLogLevel, minimum),
+		);
 
 // ---------- errors ----------
 
@@ -175,66 +262,74 @@ function recordError(state: RequestState, err: unknown): void {
 
 // ---------- process-level events ----------
 
-let started = false;
+const serviceStart = (level: Level): Fields => ({
+	"service.name": pkg.name,
+	"service.version": pkg.version,
+	"process.runtime.name": globalThis.process?.versions?.bun ? "bun" : "node",
+	"process.runtime.version":
+		globalThis.process?.versions?.bun ?? globalThis.process?.version,
+	"process.pid": globalThis.process?.pid,
+	"log.level": level.toLowerCase(),
+});
 
-function ensureStarted(): void {
-	if (started) return;
-	started = true;
-	write("info", {
-		ts: new Date().toISOString(),
-		level: "info",
-		event: "service.start",
-		"service.name": pkg.name,
-		"service.version": pkg.version,
-		"process.runtime.name": globalThis.process?.versions?.bun ? "bun" : "node",
-		"process.runtime.version":
-			globalThis.process?.versions?.bun ?? globalThis.process?.version,
-		"process.pid": globalThis.process?.pid,
-		"log.level": configuredLevel(),
-	});
-
+const watchProcess = Effect.fnUntraced(function* (write: Write) {
 	const proc = globalThis.process;
 	if (typeof proc?.on !== "function") return;
+	const runSync = Effect.runSyncWith(yield* Effect.context<never>());
 
-	// The monitor variant observes without replacing the default crash behaviour.
-	proc.on("uncaughtExceptionMonitor", (err) => {
-		processEvent("fatal", "process.uncaught_exception", err);
-	});
-	// Listening also keeps one stray rejection from taking the server down, as the
-	// old Node adapter did, and ties it to the request it came from.
-	proc.on("unhandledRejection", (reason) => {
-		const state = active();
-		if (state) recordError(state, reason);
-		processEvent("error", "process.unhandled_rejection", reason);
+	const report = (level: Level, name: string, err: unknown) => {
+		// Read before runSync, whose own fiber belongs to no request.
+		const id = current()?.id;
+		runSync(
+			write(level, name, () => ({ "request.id": id, ...describeError(err) })),
+		);
+	};
+	const onException = (err: unknown) =>
+		report("Fatal", "process.uncaught_exception", err);
+	const onRejection = (reason: unknown) => {
+		event.error(reason);
+		report("Error", "process.unhandled_rejection", reason);
+	};
+
+	yield* Effect.acquireRelease(
+		Effect.sync(() => {
+			// The monitor variant observes without replacing the default crash behaviour.
+			proc.on("uncaughtExceptionMonitor", onException);
+			// Listening also keeps one stray rejection from taking the server down,
+			// as the old Node adapter did.
+			proc.on("unhandledRejection", onRejection);
+		}),
+		() =>
+			Effect.sync(() => {
+				proc.off("uncaughtExceptionMonitor", onException);
+				proc.off("unhandledRejection", onRejection);
+			}),
+	);
+});
+
+const memorySample = (write: Write, proc: NodeJS.Process) =>
+	write("Info", "runtime.memory", () => {
+		const usage = proc.memoryUsage();
+		return {
+			"memory.rss_mb": toMb(usage.rss),
+			"memory.heap_used_mb": toMb(usage.heapUsed),
+			"memory.heap_total_mb": toMb(usage.heapTotal),
+			"memory.external_mb": toMb(usage.external),
+		};
 	});
 
-	const interval = Number(env("LOG_MEMORY_INTERVAL_MS") ?? 60_000);
-	if (interval > 0 && typeof proc.memoryUsage === "function") {
-		const timer = setInterval(() => {
-			const usage = proc.memoryUsage();
-			write("info", {
-				ts: new Date().toISOString(),
-				level: "info",
-				event: "runtime.memory",
-				"memory.rss_mb": toMb(usage.rss),
-				"memory.heap_used_mb": toMb(usage.heapUsed),
-				"memory.heap_total_mb": toMb(usage.heapTotal),
-				"memory.external_mb": toMb(usage.external),
-			});
-		}, interval);
-		timer.unref?.();
-	}
-}
-
-function processEvent(level: Level, name: string, err: unknown): void {
-	write(level, {
-		ts: new Date().toISOString(),
-		level,
-		event: name,
-		"request.id": current()?.id,
-		...describeError(err),
-	});
-}
+// The sampler ends with the layer's scope, so it can't hold up a shutdown.
+const sampleMemory = Effect.fnUntraced(function* (
+	write: Write,
+	intervalMs: number,
+) {
+	const proc = globalThis.process;
+	if (!(intervalMs > 0) || typeof proc?.memoryUsage !== "function") return;
+	yield* memorySample(write, proc).pipe(
+		Effect.schedule(Schedule.fixed(Duration.millis(intervalMs))),
+		Effect.forkScoped,
+	);
+});
 
 // ---------- request ids ----------
 
@@ -260,15 +355,16 @@ function requestIds(header: (name: string) => string | undefined): {
 
 // ---------- public interface ----------
 
-function addDuration(
+const addDuration = (
 	state: RequestState | undefined,
 	key: string,
-	start: number,
-): void {
-	if (!state || state.done) return;
-	const previous = Number(state.fields.get(key) ?? 0);
-	state.fields.set(key, round(previous + performance.now() - start));
-}
+	start: bigint,
+) =>
+	Effect.map(millisSince(start), (elapsed) => {
+		if (!state || state.done) return;
+		const previous = Number(state.fields.get(key) ?? 0);
+		state.fields.set(key, round(previous + elapsed));
+	});
 
 /**
  * A domain's own section of the request event. Fields are written as
@@ -289,14 +385,11 @@ export function facet<F extends { [K in keyof F]: Scalar }>(
 			}
 		},
 		timed: (step) => (self) =>
-			Effect.suspend(() => {
+			Effect.flatMap(Clock.monotonicTimeNanos, (start) => {
 				const state = active();
-				const start = performance.now();
 				return self.pipe(
 					Effect.withSpan(`${name}.${step}`),
-					Effect.ensuring(
-						Effect.sync(() => addDuration(state, `${name}.${step}_ms`, start)),
-					),
+					Effect.ensuring(addDuration(state, `${name}.${step}_ms`, start)),
 				);
 			}),
 	};
@@ -313,31 +406,19 @@ export const event = {
 	},
 };
 
-function logAt(level: Exclude<Level, "fatal">) {
-	return (msg: string, fields: Record<string, Scalar> = {}) => {
-		ensureStarted();
-		const extra = Object.fromEntries(
-			Object.entries(fields).filter(
-				([key]) => !["ts", "level", "event", "msg", "request.id"].includes(key),
-			),
+const logAt =
+	(level: Level) =>
+	(msg: string, fields: Record<string, Scalar> = {}) =>
+		Effect.flatMap(Telemetry, ({ write }) =>
+			write(level, "log", () => logFields(msg, fields)),
 		);
-		write(level, {
-			ts: new Date().toISOString(),
-			level,
-			event: "log",
-			msg,
-			"request.id": current()?.id,
-			...extra,
-		});
-	};
-}
 
 /** Standalone lines for things that aren't part of a single request. */
 export const log = {
-	debug: logAt("debug"),
-	info: logAt("info"),
-	warn: logAt("warn"),
-	error: logAt("error"),
+	debug: logAt("Debug"),
+	info: logAt("Info"),
+	warn: logAt("Warn"),
+	error: logAt("Error"),
 };
 
 export interface RequestInfo {
@@ -353,72 +434,112 @@ export interface RequestEvent {
 	readonly id: string;
 	readonly traceId: string | undefined;
 	/** Time since the request began, formatted for X-Response-Time. */
-	elapsed(): string;
+	readonly elapsed: Effect.Effect<string>;
 	fail(err: unknown): void;
 	/** Writes the event; only the first call counts. */
-	finish(status: number, bodyBytes: number, aborted?: boolean): void;
+	finish(
+		status: number,
+		bodyBytes: number,
+		aborted?: boolean,
+	): Effect.Effect<void>;
 }
 
-export function beginRequest(info: RequestInfo): RequestEvent {
-	ensureStarted();
+const makeBeginRequest = (write: Write) =>
+	Effect.fnUntraced(function* (info: RequestInfo) {
+		const start = yield* Clock.monotonicTimeNanos;
+		const rssStart = rssBytes();
+		const { id, traceId } = requestIds(info.header);
+		const userAgent = info.header("user-agent");
+		const state: RequestState = { id, fields: new Map(), done: false };
+		const elapsedMs = Effect.map(millisSince(start), round);
 
-	const start = performance.now();
-	const rssStart = rssBytes();
-	const { id, traceId } = requestIds(info.header);
-	const userAgent = info.header("user-agent");
-	const state: RequestState = { id, fields: new Map(), done: false };
-
-	const head: Fields = {
-		"request.id": id,
-		"trace.id": traceId,
-		"http.request.method": info.method,
-		"http.route": info.route,
-		"url.path": info.path,
-		"user_agent.original": userAgent ? userAgent.slice(0, 256) : undefined,
-	};
-
-	const finish = (status: number, bodyBytes: number, aborted = false): void => {
-		if (state.done) return;
-		state.done = true;
-		try {
+		const finish = Effect.fnUntraced(function* (
+			status: number,
+			bodyBytes: number,
+			aborted = false,
+		) {
+			if (state.done) return;
+			state.done = true;
+			const duration = yield* elapsedMs;
+			const failed = state.error !== undefined;
 			const outcome: Outcome = aborted
 				? "aborted"
-				: state.error !== undefined || status >= 500
+				: failed || status >= 500
 					? "error"
 					: "ok";
-			const level: Level =
-				status >= 500 ? "error" : state.error !== undefined ? "warn" : "info";
-			const rssEnd = rssBytes();
-			write(level, {
-				ts: new Date().toISOString(),
-				level,
-				event: "http.request",
-				"service.name": pkg.name,
-				"service.version": pkg.version,
-				...head,
-				"http.response.status_code": status,
-				"http.response.body_bytes": bodyBytes,
-				duration_ms: round(performance.now() - start),
-				outcome,
-				...Object.fromEntries(state.fields),
-				"memory.rss_mb": rssEnd === undefined ? undefined : toMb(rssEnd),
-				"memory.rss_delta_mb":
-					rssEnd === undefined || rssStart === undefined
-						? undefined
-						: toMb(rssEnd - rssStart),
-				...(state.error === undefined ? {} : describeError(state.error)),
+			const level: Level = status >= 500 ? "Error" : failed ? "Warn" : "Info";
+			yield* write(level, "http.request", () => {
+				const rssEnd = rssBytes();
+				return {
+					"service.name": pkg.name,
+					"service.version": pkg.version,
+					"request.id": id,
+					"trace.id": traceId,
+					"http.request.method": info.method,
+					"http.route": info.route,
+					"url.path": info.path,
+					"user_agent.original": hasText(userAgent)
+						? userAgent.slice(0, 256)
+						: undefined,
+					"http.response.status_code": status,
+					"http.response.body_bytes": bodyBytes,
+					duration_ms: duration,
+					outcome,
+					...Object.fromEntries(state.fields),
+					"memory.rss_mb": rssEnd === undefined ? undefined : toMb(rssEnd),
+					"memory.rss_delta_mb":
+						rssEnd === undefined || rssStart === undefined
+							? undefined
+							: toMb(rssEnd - rssStart),
+					...(failed ? describeError(state.error) : {}),
+				};
 			});
-		} catch {
-			// See write(): never fail the request over its own telemetry.
-		}
-	};
+		});
 
-	return {
-		state,
-		id,
-		traceId,
-		elapsed: () => `${round(performance.now() - start)}ms`,
-		fail: (err) => recordError(state, err),
-		finish,
-	};
+		const event: RequestEvent = {
+			state,
+			id,
+			traceId,
+			elapsed: Effect.map(elapsedMs, (elapsed) => `${elapsed}ms`),
+			fail: (err) => recordError(state, err),
+			finish,
+		};
+		return event;
+	});
+
+/**
+ * Where yazzy's log lines are written. Building it writes `service.start`, so
+ * nothing that needs it can log anything sooner. Its layer also takes over from
+ * Effect's default logger, whose plain text would break up the JSON lines.
+ */
+export class Telemetry extends Context.Service<
+	Telemetry,
+	{
+		readonly write: Write;
+		readonly beginRequest: (info: RequestInfo) => Effect.Effect<RequestEvent>;
+	}
+>()("yazzy/services/telemetry") {
+	static readonly layer = Layer.unwrap(
+		Effect.gen(function* () {
+			const { level, pretty, memoryIntervalMs } = yield* settings;
+			const logger = makeLogger({ level, pretty });
+			const write = writeTo(logger, level);
+			const telemetry = Layer.effect(
+				Telemetry,
+				Effect.gen(function* () {
+					yield* write("Info", "service.start", () => serviceStart(level));
+					yield* watchProcess(write);
+					yield* sampleMemory(write, memoryIntervalMs);
+					return Telemetry.of({
+						write,
+						beginRequest: makeBeginRequest(write),
+					});
+				}),
+			);
+			return Layer.merge(
+				telemetry,
+				Logger.layer([logger, Logger.tracerLogger]),
+			);
+		}),
+	);
 }

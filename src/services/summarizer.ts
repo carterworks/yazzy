@@ -171,7 +171,7 @@ export class Summarizer extends Context.Service<
 			const { aiApiKey, aiEndpoint } = yield* AppConfig;
 			const client = yield* HttpClient.HttpClient;
 
-			log.info("AI summaries configured", {
+			yield* log.info("AI summaries configured", {
 				enabled: Option.isSome(aiApiKey),
 				custom_endpoint: Option.isSome(aiEndpoint),
 			});
