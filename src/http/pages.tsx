@@ -1,4 +1,4 @@
-import { Cause, Effect, Exit, Layer, Option } from "effect";
+import { Cause, DateTime, Effect, Exit, Layer, Option } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -189,6 +189,7 @@ const clip = HttpRouter.add(
 				article={article}
 				summaryMarkdown={summaryMarkdown}
 				origin={origin}
+				now={yield* DateTime.nowAsDate}
 				summary={(yield* Summarizer).enabled}
 			/>,
 		);

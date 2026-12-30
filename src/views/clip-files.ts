@@ -21,6 +21,7 @@ function escapeDoubleQuotes(value: string): string {
 export function generateObsidianContents(
 	article: ReadablePage,
 	summaryMarkdown: string | undefined,
+	clippedAt: Date,
 ): string {
 	const authorBrackets = hasText(article.author) ? `[[${article.author}]]` : "";
 	const frontmatter = {
@@ -28,7 +29,7 @@ export function generateObsidianContents(
 		author: `${authorBrackets}`,
 		title: `${article.title}`,
 		url: article.url,
-		clipped: new Date(),
+		clipped: clippedAt,
 		published: article.published,
 		tags: article.tags,
 	};

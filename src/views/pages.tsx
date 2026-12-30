@@ -255,6 +255,7 @@ export const ClipPage = ({
 	article,
 	summaryMarkdown,
 	origin,
+	now,
 	summary,
 }: {
 	theme: Theme;
@@ -263,13 +264,19 @@ export const ClipPage = ({
 	summaryMarkdown: string | undefined;
 	/** Where visitors reach yazzy, for absolute links. */
 	origin: string;
+	/** When the page is rendered, which the downloads give as the clip date. */
+	now: Date;
 	/** Whether to load an AI summary into the page. */
 	summary: boolean;
 }) => {
 	const ogDescription = getOgDescription(article, 200);
-	const markdownContent = generateObsidianContents(article, summaryMarkdown);
+	const markdownContent = generateObsidianContents(
+		article,
+		summaryMarkdown,
+		now,
+	);
 	const articleHostname = new URL(article.url).hostname;
-	const title = article.title ?? `${new Date().toISOString()} Clipping`;
+	const title = article.title ?? `${now.toISOString()} Clipping`;
 	const ogImageParams = new URLSearchParams({ url: article.url });
 	if (hasText(article.author)) ogImageParams.set("author", article.author);
 	if (article.published !== undefined) {
