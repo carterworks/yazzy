@@ -1,6 +1,11 @@
 import { applyLocalDirections } from "../services/article-locale";
 import type { ReadablePage } from "../types";
-import { formatDate, getOgDescription, getPlainTextSummary } from "../utils";
+import {
+	formatDate,
+	getOgDescription,
+	getPlainTextSummary,
+	hasText,
+} from "../utils";
 import {
 	generateObsidianContents,
 	generateObsidianUri,
@@ -217,7 +222,7 @@ const ArticleHeader = ({
 		article.author,
 		article.published && formatDate(article.published),
 		new URL(article.url).hostname,
-	].filter((nugget): nugget is string => !!nugget);
+	].filter(hasText);
 	return (
 		<header
 			class="text-start"
@@ -266,8 +271,8 @@ export const ClipPage = ({
 	const articleHostname = new URL(article.url).hostname;
 	const title = article.title ?? `${new Date().toISOString()} Clipping`;
 	const ogImageParams = new URLSearchParams({ url: article.url });
-	if (article.author) ogImageParams.set("author", article.author);
-	if (article.published) {
+	if (hasText(article.author)) ogImageParams.set("author", article.author);
+	if (article.published !== undefined) {
 		ogImageParams.set("published", formatDate(article.published));
 	}
 	return (
